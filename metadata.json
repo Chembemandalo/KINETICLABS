@@ -1,0 +1,6 @@
+{
+  "name": "Vehicle Movement Monitoring & Reporting System",
+  "description": "Enterprise-grade logistics dashboard with RBAC, realtime telemetry, and map visualizations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
