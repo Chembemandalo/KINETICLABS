@@ -1,26 +1,64 @@
 @import "tailwindcss";
 
-@theme {
+:root {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* default dark theme colors */
+  --bg-base: #09090b;
+  --bg-surface: #121214;
+  --bg-sidebar: #0c0c0e;
+  --text-muted: #71717a; /* zinc-500 */
+  --text-base: #d4d4d8; /* zinc-300 */
+  --text-bright: #f4f4f5; /* zinc-100 */
+  --border-subtle: #27272a; /* zinc-800 */
+
+  --status-delivered: #10b981; /* emerald-500 */
+  --status-intransit: #10b981; /* emerald-500 */
+  --status-loading: #3b82f6; /* blue-500 */
+  --status-cancelled: #ef4444; /* red-500 */
+  --status-delayed: #f59e0b; /* amber-500 */
+}
+
+:root.light {
+  /* light theme colors */
+  --bg-base: #f9f9fb;
+  --bg-surface: #ffffff;
+  --bg-sidebar: #f1f1f4;
+  --text-muted: #71717a; /* zinc-500 */
+  --text-base: #27272a; /* zinc-800 */
+  --text-bright: #09090b; /* zinc-950 */
+  --border-subtle: #e4e4e7; /* zinc-200 */
+
+  --status-delivered: #10b981;
+  --status-intransit: #10b981;
+  --status-loading: #2563eb;
+  --status-cancelled: #dc2626;
+  --status-delayed: #d97706;
+}
+
+@theme {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
   
-  --color-bg-base: #09090b;
-  --color-bg-surface: #121214;
-  --color-bg-sidebar: #0c0c0e;
-  --color-text-muted: #71717a; /* zinc-500 */
-  --color-text-base: #d4d4d8; /* zinc-300 */
-  --color-text-bright: #f4f4f5; /* zinc-100 */
-  --color-border-subtle: #27272a; /* zinc-800 */
+  --color-bg-base: var(--bg-base);
+  --color-bg-surface: var(--bg-surface);
+  --color-bg-sidebar: var(--bg-sidebar);
+  --color-text-muted: var(--text-muted);
+  --color-text-base: var(--text-base);
+  --color-text-bright: var(--text-bright);
+  --color-border-subtle: var(--border-subtle);
   
-  --color-status-delivered: #10b981; /* emerald-500 */
-  --color-status-intransit: #10b981; /* emerald-500 */
-  --color-status-loading: #3b82f6; /* blue-500 */
-  --color-status-cancelled: #ef4444; /* red-500 */
-  --color-status-delayed: #f59e0b; /* amber-500 */
+  --color-status-delivered: var(--status-delivered);
+  --color-status-intransit: var(--status-intransit);
+  --color-status-loading: var(--status-loading);
+  --color-status-cancelled: var(--status-cancelled);
+  --color-status-delayed: var(--status-delayed);
 }
 
 body {
   font-family: var(--font-sans);
   background-color: var(--color-bg-base);
   color: var(--color-text-base);
+  transition: background-color 0.2s ease, color 0.2s ease;
 }

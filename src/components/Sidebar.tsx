@@ -11,7 +11,9 @@ import {
   PanelLeftClose,
   Play,
   Map,
-  Shield
+  Shield,
+  Wrench,
+  Users
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -25,7 +27,9 @@ const navItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/dashboard' },
   { icon: Box, label: 'Orders', path: '/orders' },
   { icon: Truck, label: 'Vehicles', path: '/vehicles' },
+  { icon: Users, label: 'Drivers', path: '/truckers' },
   { icon: Map, label: 'Tracking', path: '/tracking' },
+  { icon: Wrench, label: 'Workshop', path: '/workshop' },
   { icon: FileText, label: 'Reports', path: '/reports' },
   { icon: Shield, label: 'Admin', path: '/admin', adminOnly: true },
   { icon: Wallet, label: 'Finance', path: '/finance' },
@@ -99,10 +103,18 @@ export function Sidebar() {
         ))}
 
         <div className="pt-8">
-          <button className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-text-muted hover:text-text-bright hover:bg-border-subtle/30 transition-all">
+          <NavLink
+            to="/settings"
+            className={({ isActive }) => cn(
+              "flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all",
+              isActive 
+                ? "bg-border-subtle/50 text-text-bright font-bold" 
+                : "text-text-muted hover:text-text-bright hover:bg-border-subtle/30"
+            )}
+          >
             <Settings size={20} />
             Settings
-          </button>
+          </NavLink>
           <button 
             onClick={handleLogout}
             className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-text-muted hover:text-text-bright hover:bg-border-subtle/30 transition-all text-left"
