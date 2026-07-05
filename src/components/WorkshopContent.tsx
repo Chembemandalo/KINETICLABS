@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { supabase } from '../lib/supabase';
 import { Loader2, Wrench, Search, Filter, AlertTriangle, CheckCircle2, Clock } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -12,11 +13,39 @@ export function WorkshopContent() {
   const { data: tickets, isLoading } = useQuery({
     queryKey: ['workshopData'],
     queryFn: async () => {
-      const res = await fetch('/api/workshop');
-      if (!res.ok) throw new Error('Failed to fetch workshop data');
-      return res.json();
+      const { data, error } = await supabase.from('workshop_logs').select('*');
+      if (error) throw error;
+      return data;
     }
   });
+
+  const stats = useMemo(() => {
+    if (!tickets) return { inWorkshop: 0, avgFixDays: '—', repairedMonth: 0 };
+    const inWorkshop = tickets.filter((t: any) => t.status === 'In Workshop').length;
+    const resolved = tickets.filter((t: any) => t.status === 'Resolved');
+    const repairedMonth = resolved.length;
+    let totalDays = 0;
+    let countWithTime = 0;
+    resolved.forEach((t: any) => {
+      if (t.time_to_fix) {
+        const match = t.time_to_fix.match(/([\d.]+)\s*(day|days|hour|hours)/i);
+        if (match) {
+          const val = parseFloat(match[1]);
+          if (match[2].toLowerCase().startsWith('hour')) {
+            totalDays += val / 24;
+          } else {
+            totalDays += val;
+          }
+          countWithTime++;
+        }
+      }
+    });
+    const avgDays = countWithTime > 0 ? totalDays / countWithTime : 0;
+    const avgFixDays = avgDays > 0
+      ? (avgDays >= 1 ? `${avgDays.toFixed(1)} Days` : `${Math.round(avgDays * 24)} Hours`)
+      : '—';
+    return { inWorkshop, avgFixDays, repairedMonth };
+  }, [tickets]);
 
   return (
     <main className="flex-1 flex flex-col h-full bg-bg-base overflow-hidden relative">
@@ -40,7 +69,7 @@ export function WorkshopContent() {
               </div>
               <div className="text-[10px] bg-orange-500/10 text-orange-400 px-2 py-0.5 rounded-full font-bold uppercase">Active</div>
             </div>
-            <div className="text-2xl font-bold text-text-bright mb-1">3 Vehicles</div>
+            <div className="text-2xl font-bold text-text-bright mb-1">{stats.inWorkshop} Vehicles</div>
             <div className="text-sm text-text-muted">Currently in workshop</div>
           </div>
           
@@ -51,7 +80,7 @@ export function WorkshopContent() {
               </div>
               <div className="text-[10px] bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded-full font-bold uppercase">Metrics</div>
             </div>
-            <div className="text-2xl font-bold text-text-bright mb-1">2.5 Days</div>
+            <div className="text-2xl font-bold text-text-bright mb-1">{stats.avgFixDays}</div>
             <div className="text-sm text-text-muted">Avg. time to fix</div>
           </div>
 
@@ -62,7 +91,7 @@ export function WorkshopContent() {
               </div>
               <div className="text-[10px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full font-bold uppercase">Resolved</div>
             </div>
-            <div className="text-2xl font-bold text-text-bright mb-1">42 Vehicles</div>
+            <div className="text-2xl font-bold text-text-bright mb-1">{stats.repairedMonth} Vehicles</div>
             <div className="text-sm text-text-muted">Repaired this month</div>
           </div>
         </div>
@@ -109,7 +138,7 @@ export function WorkshopContent() {
                   {tickets?.map((ticket: any) => (
                     <tr key={ticket.id} className="hover:bg-border-subtle/20 transition-colors">
                       <td className="p-5 font-mono text-text-bright text-[10px]">{ticket.id}</td>
-                      <td className="p-5 font-bold text-white font-mono">{ticket.vehicleId}</td>
+                      <td className="p-5 font-bold text-text-bright font-mono">{ticket.vehicle_id}</td>
                       <td className="p-5 text-text-muted max-w-[200px] truncate" title={ticket.problem}>
                          {ticket.problem}
                       </td>
@@ -125,14 +154,14 @@ export function WorkshopContent() {
                       </td>
                       <td className="p-5 text-center">
                          <div className="flex items-center gap-2">
-                           <span className="font-bold text-text-bright">{ticket.breakdownCount}</span>
+                           <span className="font-bold text-text-bright">{ticket.breakdown_count}</span>
                            <span className="text-[10px] text-text-muted">breakdowns</span>
                          </div>
                       </td>
-                      <td className="p-5 text-text-muted">{ticket.dateEntered}</td>
+                      <td className="p-5 text-text-muted">{ticket.date_entered}</td>
                       <td className="p-5 font-mono">
-                         {ticket.timeToFix ? (
-                           <span className="text-emerald-400">{ticket.timeToFix}</span>
+                         {ticket.time_to_fix ? (
+                           <span className="text-emerald-400">{ticket.time_to_fix}</span>
                          ) : (
                            <span className="text-text-muted italic">—</span>
                          )}

@@ -2,6 +2,15 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
+import { execSync } from 'child_process';
+import fs from 'fs';
+
+try {
+  const stdout = execSync('git diff HEAD~1 -- src/components/TrackingContent.tsx');
+  fs.writeFileSync('git_revert_log.txt', 'DIFF:\n' + stdout.toString());
+} catch (e) {
+  fs.writeFileSync('git_revert_log.txt', 'ERROR: ' + e.message + '\n' + e.stack);
+}
 
 export default defineConfig(() => {
   return {

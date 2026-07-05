@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Settings, 
   Sun, 
@@ -12,12 +12,19 @@ import {
   Check, 
   Wifi, 
   AlertTriangle,
-  RefreshCw
+  RefreshCw,
+  Key,
+  User
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
+import { supabase } from '../lib/supabase';
+import { getAuthUser, changePassword } from '../lib/auth';
+import { getCookie, setCookie, removeCookie } from '../lib/cookies';
+import { getAvatarUrl, getAvatarStylesForGender } from '../lib/avatar';
 
 export function SettingsContent() {
   const queryClient = useQueryClient();
+  const authUser = getAuthUser();
   
   // Theme state
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -25,33 +32,118 @@ export function SettingsContent() {
   });
 
   // System states
-  const [unitSystem, setUnitSystem] = useState<'metric' | 'imperial'>(() => {
-    return (localStorage.getItem('setting_unit') as 'metric' | 'imperial') || 'metric';
-  });
-  const [refreshInterval, setRefreshInterval] = useState<number>(() => {
-    return Number(localStorage.getItem('setting_refresh_rate')) || 30;
-  });
-  const [soundAlerts, setSoundAlerts] = useState<boolean>(() => {
-    return localStorage.getItem('setting_sound_alerts') !== 'false';
-  });
-  const [maxSpeedLimit, setMaxSpeedLimit] = useState<number>(() => {
-    return Number(localStorage.getItem('setting_speed_limit')) || 80;
-  });
+  const [unitSystem, setUnitSystem] = useState<'metric' | 'imperial'>('metric');
+  const [refreshInterval, setRefreshInterval] = useState<number>(30);
+  const [soundAlerts, setSoundAlerts] = useState<boolean>(true);
+  const [maxSpeedLimit, setMaxSpeedLimit] = useState<number>(80);
 
   // Diagnostic states
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [diagnosticLog, setDiagnosticLog] = useState<string[]>([]);
   const [showNotification, setShowNotification] = useState<string | null>(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
-  // Sync theme changes to Document class list
-  const toggleTheme = (newTheme: 'dark' | 'light') => {
+  // Avatar customization state
+  const [profileGender, setProfileGender] = useState<string | null>(null);
+  const [selectedAvatarStyle, setSelectedAvatarStyle] = useState<string>('');
+  const [profileLoaded, setProfileLoaded] = useState(false);
+
+  // Resolve profile ID: try email-based lookup first, fall back to cookie ID
+  const resolveProfileId = async (): Promise<string | null> => {
+    if (authUser?.email) {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('contact_email', authUser.email)
+        .maybeSingle();
+      if (profile?.id) return profile.id;
+    }
+    if (authUser?.id) return authUser.id;
+    return null;
+  };
+
+  // Watch for theme class changes universally to sync settings selections
+  useEffect(() => {
+    const isCurrentlyLight = document.documentElement.classList.contains('light');
+    setTheme(isCurrentlyLight ? 'light' : 'dark');
+
+    const observer = new MutationObserver(() => {
+      const isNowLight = document.documentElement.classList.contains('light');
+      setTheme(isNowLight ? 'light' : 'dark');
+    });
+
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+
+    return () => observer.disconnect();
+  }, []);
+
+  // Load settings from Supabase on mount
+  useEffect(() => {
+    if (!authUser?.id && !authUser?.email) return;
+    (async () => {
+      const profileId = await resolveProfileId();
+      if (!profileId) {
+        setSettingsLoaded(true);
+        setProfileLoaded(true);
+        return;
+      }
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('gender, avatar_style')
+        .eq('id', profileId)
+        .maybeSingle();
+      if (profile) {
+        if (profile.gender) setProfileGender(profile.gender);
+        if (profile.avatar_style) setSelectedAvatarStyle(profile.avatar_style);
+      }
+      setProfileLoaded(true);
+
+      const { data: settings } = await supabase
+        .from('user_settings')
+        .select('*')
+        .eq('profile_id', profileId)
+        .maybeSingle();
+      if (settings) {
+        setUnitSystem(settings.unit_system || 'metric');
+        setRefreshInterval(settings.refresh_interval ?? 30);
+        setSoundAlerts(settings.sound_alerts ?? true);
+        setMaxSpeedLimit(settings.speed_limit ?? 80);
+        if (settings.theme) {
+          setTheme(settings.theme);
+          if (settings.theme === 'light') {
+            document.documentElement.classList.add('light');
+            document.documentElement.classList.remove('dark');
+          } else {
+            document.documentElement.classList.add('dark');
+            document.documentElement.classList.remove('light');
+          }
+          setCookie('theme', settings.theme);
+        }
+      }
+      setSettingsLoaded(true);
+    })();
+  }, [authUser?.id, authUser?.email]);
+
+  // Sync theme changes to Document class list and persist to cookie + Supabase
+  const toggleTheme = async (newTheme: 'dark' | 'light') => {
     setTheme(newTheme);
     if (newTheme === 'light') {
       document.documentElement.classList.add('light');
-      localStorage.setItem('theme', 'light');
+      document.documentElement.classList.remove('dark');
     } else {
+      document.documentElement.classList.add('dark');
       document.documentElement.classList.remove('light');
-      localStorage.setItem('theme', 'dark');
+    }
+    setCookie('theme', newTheme);
+    const profileId = await resolveProfileId();
+    if (profileId) {
+      await supabase
+        .from('user_settings')
+        .upsert({ profile_id: profileId, theme: newTheme, updated_at: new Date().toISOString() }, { onConflict: 'profile_id' });
     }
     triggerAlert('Theme setting updated successfully');
   };
@@ -64,13 +156,43 @@ export function SettingsContent() {
     }, 3000);
   };
 
-  // Save changes to local storage
-  const handleSaveConfigs = () => {
-    localStorage.setItem('setting_unit', unitSystem);
-    localStorage.setItem('setting_refresh_rate', String(refreshInterval));
-    localStorage.setItem('setting_sound_alerts', String(soundAlerts));
-    localStorage.setItem('setting_speed_limit', String(maxSpeedLimit));
-    triggerAlert('All configurations saved & synced with local cache');
+  // Save changes to Supabase
+  const handleSaveConfigs = async () => {
+    const profileId = await resolveProfileId();
+    if (!profileId) {
+      triggerAlert('You must be logged in to save settings');
+      return;
+    }
+    const { error } = await supabase
+      .from('user_settings')
+      .upsert({
+        profile_id: profileId,
+        unit_system: unitSystem,
+        refresh_interval: refreshInterval,
+        sound_alerts: soundAlerts,
+        speed_limit: maxSpeedLimit,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'profile_id' });
+    if (error) {
+      triggerAlert('Failed to save settings: ' + error.message);
+    } else {
+      triggerAlert('All configurations saved to server');
+    }
+  };
+
+  const saveAvatarStyle = async (style: string) => {
+    setSelectedAvatarStyle(style);
+    const profileId = await resolveProfileId();
+    if (!profileId) return;
+    const { error } = await supabase
+      .from('profiles')
+      .update({ avatar_style: style || null })
+      .eq('id', profileId);
+    if (error) {
+      triggerAlert('Failed to save avatar style: ' + error.message);
+    } else {
+      triggerAlert('Avatar style updated successfully');
+    }
   };
 
   // Run a mock visual telemetry socket diagnostic check
@@ -97,10 +219,17 @@ export function SettingsContent() {
     }, 2400);
   };
 
-  // Reset local trackers
-  const emergencyReset = () => {
+  // Reset settings on server and clear cookies
+  const emergencyReset = async () => {
     if (confirm('Are you sure you want to restore default tracker settings? This will revert metrics, alerts, and themes.')) {
-      localStorage.clear();
+      // Clear all app cookies
+      removeCookie('kinetic_auth');
+      removeCookie('theme');
+      // Delete settings from Supabase
+      const profileId = await resolveProfileId();
+      if (profileId) {
+        await supabase.from('user_settings').delete().eq('profile_id', profileId);
+      }
       // Restore initial variables
       document.documentElement.classList.remove('light');
       setTheme('dark');
@@ -109,7 +238,7 @@ export function SettingsContent() {
       setSoundAlerts(true);
       setMaxSpeedLimit(80);
       queryClient.invalidateQueries();
-      triggerAlert('System cache and visual indicators reset to defaults.');
+      triggerAlert('System cache and visual indicators reset to defaults. You will be logged out.');
     }
   };
 
@@ -255,6 +384,84 @@ export function SettingsContent() {
             </div>
           </div>
 
+          {/* Avatar & Identity card */}
+          <div className="bg-bg-surface border border-border-subtle rounded-3xl p-6">
+            <h2 className="text-sm font-bold text-text-bright font-mono uppercase mb-1 flex items-center gap-2">
+              <User size={15} className="text-emerald-400" />
+              <span>Avatar & Identity</span>
+            </h2>
+            <p className="text-xs text-text-muted font-sans mb-5">
+              Choose your avatar style. 3 options available based on your profile gender.
+            </p>
+
+            {!profileLoaded ? (
+              <div className="flex h-20 items-center justify-center">
+                <RefreshCw size={16} className="animate-spin text-gray-500" />
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-6 mb-6">
+                  <div className="relative">
+                    <img
+                      src={getAvatarUrl(authUser?.name || 'User', { gender: profileGender, avatar_style: selectedAvatarStyle || null })}
+                      alt="Avatar preview"
+                      className="w-20 h-20 rounded-2xl ring-2 ring-emerald-500/30 bg-[#0E0E11] object-cover"
+                    />
+                    <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-bg-surface flex items-center justify-center">
+                      <Check size={12} className="text-black" />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-text-bright">{authUser?.name || 'User'}</div>
+                    <div className="text-[10px] text-text-muted font-mono mt-0.5 capitalize">{profileGender || 'Not set'} &middot; {selectedAvatarStyle || 'Auto'}</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  {getAvatarStylesForGender(profileGender).map((style) => {
+                    const isActive = selectedAvatarStyle === style || (!selectedAvatarStyle && style === getAvatarStylesForGender(profileGender)[0]);
+                    return (
+                      <button
+                        key={style}
+                        type="button"
+                        onClick={() => saveAvatarStyle(style)}
+                        className={`group text-left border rounded-2xl p-4 transition-all relative overflow-hidden ${
+                          isActive
+                            ? 'border-emerald-500 bg-emerald-500/[0.02]'
+                            : 'border-border-subtle bg-transparent hover:border-white/20'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 mb-2">
+                          <img
+                            src={getAvatarUrl(authUser?.name || 'User', { gender: profileGender, avatar_style: style })}
+                            alt={style}
+                            className="w-10 h-10 rounded-xl bg-[#0E0E11] object-cover shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <h4 className="text-xs font-bold text-text-bright font-mono capitalize truncate">{style}</h4>
+                            <p className="text-[9px] text-text-muted truncate">
+                              {isActive ? 'Currently active' : 'Click to select'}
+                            </p>
+                          </div>
+                        </div>
+                        {isActive && (
+                          <span className="absolute top-2 right-2 bg-emerald-500 text-black w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-black shadow-sm">
+                            ✓
+                          </span>
+                        )}
+                        <div className="bg-[#0E0E11]/60 rounded-lg p-2 border border-white/5 flex items-center gap-1">
+                          <div className="flex-1 h-1.5 bg-emerald-500/30 rounded-full" />
+                          <div className="w-2 h-2 rounded-full bg-emerald-500/50" />
+                          <div className="flex-1 h-1.5 bg-blue-500/30 rounded-full" />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+
           {/* Operational & Telemetries Alert Configuration parameters */}
           <div className="bg-bg-surface border border-border-subtle rounded-3xl p-6">
             <h2 className="text-sm font-bold text-text-bright font-mono uppercase mb-4 flex items-center gap-2">
@@ -371,8 +578,10 @@ export function SettingsContent() {
           </div>
         </div>
 
-        {/* Right column system pipeline diagnostics panels */}
         <div className="lg:col-span-4 space-y-8">
+
+          {/* Password Change — only shown for admin */}
+          <PasswordChangeSection />
           
           {/* Signal Socket Test */}
           <div className="bg-bg-surface border border-border-subtle rounded-3xl p-6">
@@ -441,5 +650,70 @@ export function SettingsContent() {
         </div>
       </div>
     </main>
+  );
+}
+
+function PasswordChangeSection() {
+  const user = getAuthUser();
+  const [oldPw, setOldPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  if (user?.role !== 'admin') return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    const { error } = await changePassword(oldPw, newPw);
+    if (error) {
+      setMsg({ type: 'err', text: error.message });
+    } else {
+      setMsg({ type: 'ok', text: 'Password changed successfully.' });
+      setOldPw('');
+      setNewPw('');
+    }
+  };
+
+  return (
+    <div className="bg-bg-surface border border-border-subtle rounded-3xl p-6">
+      <h3 className="text-xs font-bold font-mono uppercase tracking-widest text-[#F59E0B] mb-1.5 flex items-center gap-2">
+        <Key size={14} />
+        <span>Admin Password</span>
+      </h3>
+      <p className="text-xs text-text-muted font-sans mb-4">
+        Change the administrator account password.
+      </p>
+
+      <form onSubmit={handleSubmit} className="space-y-3">
+        <input
+          type="password"
+          required
+          placeholder="Current password"
+          value={oldPw}
+          onChange={(e) => setOldPw(e.target.value)}
+          className="w-full bg-bg-sidebar border border-border-subtle rounded-xl py-2.5 px-3 text-xs text-text-bright focus:outline-none focus:border-emerald-500/50 transition-all"
+        />
+        <input
+          type="password"
+          required
+          minLength={4}
+          placeholder="New password (min 4 chars)"
+          value={newPw}
+          onChange={(e) => setNewPw(e.target.value)}
+          className="w-full bg-bg-sidebar border border-border-subtle rounded-xl py-2.5 px-3 text-xs text-text-bright focus:outline-none focus:border-emerald-500/50 transition-all"
+        />
+        {msg && (
+          <p className={`text-[10px] font-medium ${msg.type === 'ok' ? 'text-emerald-400' : 'text-red-400'}`}>
+            {msg.text}
+          </p>
+        )}
+        <button
+          type="submit"
+          className="w-full bg-amber-500/10 border border-amber-500/20 text-amber-400 font-bold text-xs py-2.5 rounded-xl hover:bg-amber-500/20 transition-all"
+        >
+          Update Password
+        </button>
+      </form>
+    </div>
   );
 }

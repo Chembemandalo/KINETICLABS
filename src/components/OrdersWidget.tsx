@@ -37,7 +37,7 @@ export function OrdersWidget({ orders, total }: { orders: any[], total: number }
         {orders.map((order, idx) => (
           <div key={idx} className="p-4 rounded-xl hover:bg-border-subtle/30 transition-colors border border-transparent hover:border-border-subtle relative">
             <div className="flex items-center gap-4 mb-4">
-              <span className="font-semibold text-sm">{order.id}</span>
+              <span className="font-semibold text-sm">{order.id}</span> 
               <span className={cn(
                 "px-2 py-0.5 rounded text-[10px] font-medium border",
                 statusColors[order.status]

@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Search, Plus, MapPin, MessageSquare, Clock, CheckCircle2, Truck, X, Phone, Route, Hash, IdCard, Calendar, ChevronDown } from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { getAuthUser } from '../lib/auth';
+import { Loader2, Search, Plus, MapPin, MessageSquare, Clock, Truck, X, Route, Calendar, ChevronDown } from 'lucide-react';
 import { clsx } from 'clsx';
+import { generateReport } from '../lib/reportGenerator';
 import { twMerge } from 'tailwind-merge';
 
 function cn(...inputs: (string | undefined | null | false)[]) {
@@ -21,7 +24,29 @@ const locationOptions = [
   "Marcopolo",
   "Mazabuka Hub",
   "Central Workshop",
-  "Bypass KM 45"
+  "Bypass KM 45",
+  "Chikwe",
+  "Mwemba",
+  "Pemba",
+  "Choma",
+  "Chilanga",
+  "ZAF",
+  "Bakoka",
+  "Standby",
+  "YARD",
+  "KAFUE",
+  "LUSAKA",
+  "MAZABUKA",
+  "NDEGEZA",
+  "CHIKWE",
+  "MWEMBA",
+  "PEMBA",
+  "CHOMA",
+  "CHILANGA",
+  "WORKSHOP",
+  "MINE",
+  "BAKOKA",
+  "STANDBY"
 ];
 
 const offloadOptions = [
@@ -68,12 +93,27 @@ const getEtaOptions = () => {
   return options;
 };
 
+const getSimpleEtaOptions = () => {
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  const options = [];
+  for (let d = 0; d < 3; d++) {
+    const temp = new Date();
+    temp.setDate(temp.getDate() + d);
+    options.push(`${pad(temp.getDate())}/${pad(temp.getMonth() + 1)}/${temp.getFullYear().toString().slice(-2)}`);
+  }
+  options.push("Delayed");
+  options.push("In Transit");
+  return options;
+};
+
 const statusOptions = [
   "Enroute to Yard",
   "Enroute to Mine",
   "Offloaded",
+  "In the Yard",
   "Breakdown",
-  "Workshop"
+  "Workshop",
+  "Out of Fuel"
 ];
 
 const statusStyles: Record<string, { tableClass: string, badgeClass: string, titleClass: string }> = {
@@ -101,6 +141,16 @@ const statusStyles: Record<string, { tableClass: string, badgeClass: string, tit
     tableClass: "border-[#D97706] bg-[#D97706]/5",
     badgeClass: "text-[#FBBF24] border-[#D97706] bg-[#D97706]/20",
     titleClass: "text-white bg-[#D97706]"
+  },
+  "Out of Fuel": {
+    tableClass: "border-[#EAB308] bg-[#EAB308]/5",
+    badgeClass: "text-[#FDE047] border-[#EAB308] bg-[#EAB308]/20",
+    titleClass: "text-white bg-[#EAB308]"
+  },
+  "In the Yard": {
+    tableClass: "border-[#4338CA] bg-[#4338CA]/5",
+    badgeClass: "text-[#818CF8] border-[#4338CA] bg-[#4338CA]/20",
+    titleClass: "text-white bg-[#4338CA]"
   }
 };
 
@@ -108,6 +158,7 @@ const getStatusColor = (status: string) => statusStyles[status]?.badgeClass || "
 
 export function TrackingContent() {
   const queryClient = useQueryClient();
+  const authUser = getAuthUser();
   const [searchQuery, setSearchQuery] = useState('');
   const [isMyFleetOpen, setIsMyFleetOpen] = useState(false);
   const [fleetSearchQuery, setFleetSearchQuery] = useState('');
@@ -116,6 +167,26 @@ export function TrackingContent() {
   // Hourly Update Spreadsheet states
   const [isHourlyUpdateOpen, setIsHourlyUpdateOpen] = useState(false);
   const [hourlySearchQuery, setHourlySearchQuery] = useState('');
+  const [selectedDate, setSelectedDate] = useState(new Date().toLocaleDateString('en-GB'));
+  const [saving, setSaving] = useState(false);
+  const [historicalAlert, setHistoricalAlert] = useState<string | null>(null);
+  const [locationEditBuffer, setLocationEditBuffer] = useState<Record<string, string>>({});
+  const [editingCustomLoc, setEditingCustomLoc] = useState<Set<string>>(new Set());
+
+
+  const todayStr = new Date().toLocaleDateString('en-GB');
+  const isEditable = selectedDate === todayStr;
+
+  const toInputDate = (displayDate: string) => {
+    if (!displayDate) return '';
+    const [d, m, y] = displayDate.split('/');
+    return `${y}-${m}-${d}`;
+  };
+  const fromInputDate = (inputDate: string) => {
+    if (!inputDate) return '';
+    const [y, m, d] = inputDate.split('-');
+    return `${d}/${m}/${y}`;
+  };
 
   // Modal State
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
@@ -128,47 +199,133 @@ export function TrackingContent() {
     offloadLocation: ''
   });
 
-  const { data: vehicles, isLoading: loadingVehicles } = useQuery({
-    queryKey: ['vehiclesData'],
-    queryFn: async () => {
-      const res = await fetch('/api/vehicles');
-      if (!res.ok) throw new Error('Failed to fetch vehicles');
-      return res.json();
-    }
-  });
-
   const { data: logs, isLoading: loadingLogs } = useQuery({
     queryKey: ['trackingLogs'],
     queryFn: async () => {
-      const res = await fetch('/api/tracking');
-      if (!res.ok) throw new Error('Failed to fetch logs');
-      return res.json();
-    }
+      const { data, error } = await supabase
+        .from('tracking_logs')
+        .select('*')
+        .order('timestamp', { ascending: false })
+        .limit(50);
+      if (error) throw error;
+      return data?.map((item: any) => ({
+        ...item,
+        vehicleId: item.vehicle_id || item.vehicleId
+      })) || [];
+    },
+    refetchInterval: 30000
   });
 
-  // Query and mutation for Hourly spreadsheet tracking
-  const { data: hourlyTrackingLogs, isLoading: loadingHourly } = useQuery({
-    queryKey: ['hourlyTrackingLogs'],
+  // Query vehicles assigned to the current user via drivers table
+  const { data: assignedVehicles, isLoading: loadingAssigned } = useQuery({
+    queryKey: ['assignedVehicles', authUser?.id],
     queryFn: async () => {
-      const res = await fetch('/api/hourly-tracking');
-      if (!res.ok) throw new Error('Failed to fetch hourly tracking');
-      return res.json();
-    }
+      if (!authUser?.id) return [];
+      const { data: drivers } = await supabase
+        .from('drivers')
+        .select('vehicle_id, full_name, nrc, phone')
+        .eq('assigned_officer_id', authUser.id);
+      const vehicleIds = drivers?.map((d: any) => d.vehicle_id).filter(Boolean) || [];
+      if (vehicleIds.length === 0) return [];
+      const { data: vehicles } = await supabase
+        .from('vehicles')
+        .select('*')
+        .in('id', vehicleIds)
+        .order('id');
+      return vehicles?.map((v: any) => ({
+        ...v,
+        driverRecord: drivers?.find((d: any) => d.vehicle_id === v.id)
+      })) || [];
+    },
+    enabled: !!authUser?.id,
+    refetchInterval: 30000
   });
 
-  const updateHourlyMutation = useMutation({
-    mutationFn: async ({ fleetNo, hour, value, remark, trainer, date }: any) => {
-      const res = await fetch('/api/hourly-tracking/update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fleetNo, hour, value, remark, trainer, date })
+  const { data: hourlyTrackingRows } = useQuery({
+    queryKey: ['hourlyTracking', selectedDate],
+    queryFn: async () => {
+      if (!assignedVehicles?.length) return [];
+      const ids = assignedVehicles.map((v: any) => v.id);
+      const { data } = await supabase
+        .from('hourly_tracking')
+        .select('*')
+        .eq('date', selectedDate)
+        .in('fleet_no', ids);
+      return data || [];
+    },
+    enabled: !!assignedVehicles?.length,
+    refetchInterval: 30000
+  });
+
+  // Merge hourly tracking data into vehicles to create live records
+  function currentHourValue(obj: Record<string, string> | null | undefined): string {
+    if (!obj) return '';
+    const now = new Date();
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    let bestKey = '';
+    let bestDiff = Infinity;
+    let fallbackKey = '';
+    let maxMinutes = -1;
+
+    for (const [key, value] of Object.entries(obj)) {
+      if (!value || typeof value !== 'string' || !value.trim()) continue;
+      const parts = key.split(':');
+      if (parts.length !== 2) continue;
+      const [h, m] = parts.map(Number);
+      if (isNaN(h) || isNaN(m)) continue;
+
+      const keyMinutes = h * 60 + m;
+      if (keyMinutes > maxMinutes) {
+        maxMinutes = keyMinutes;
+        fallbackKey = key;
+      }
+
+      const diff = currentMinutes - keyMinutes;
+      if (diff >= 0 && diff < bestDiff) {
+        bestDiff = diff;
+        bestKey = key;
+      }
+    }
+    return bestKey ? obj[bestKey] : (fallbackKey ? obj[fallbackKey] : '');
+  }
+
+  const liveVehicles = useMemo(() => {
+    if (!hourlyTrackingRows || !assignedVehicles) return [];
+    const hourlyByFleet = new Map<string, any>();
+    for (const row of hourlyTrackingRows) {
+      hourlyByFleet.set(row.fleet_no, row);
+    }
+    return assignedVehicles.map((v: any) => {
+        const hourly = hourlyByFleet.get(v.id);
+        const liveStatus = currentHourValue(hourly?.hourly_statuses) || hourly?.status || v.status;
+        const liveLocation = currentHourValue(hourly?.hours) || '';
+        const liveComment = hourly?.remark || v.comment || '';
+        return { ...v, liveStatus, liveLocation, liveComment };
       });
-      if (!res.ok) throw new Error('Failed to update hourly cell');
-      return res.json();
+  }, [hourlyTrackingRows, assignedVehicles]);
+
+  // Upsert hourly_tracking when a cell is changed in the hourly modal
+  const updateHourlyMutation = useMutation({
+    mutationFn: async ({ fleetNo, hour, value, status, remark, driverName }: any) => {
+      const { error } = await supabase.rpc('update_hourly_cell', {
+        p_fleet_no: fleetNo,
+        p_date: selectedDate,
+        p_hour: hour ?? null,
+        p_location: value ?? null,
+        p_status: status ?? null,
+        p_remark: remark ?? null,
+        p_trainer: authUser?.name || '',
+        p_driver: driverName || '',
+      });
+      if (error) throw error;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['hourlyTrackingLogs'] });
-      queryClient.invalidateQueries({ queryKey: ['vehiclesData'] });
+      queryClient.invalidateQueries({ queryKey: ['assignedVehicles'] });
+      queryClient.invalidateQueries({ queryKey: ['hourlyTracking', selectedDate] });
+    },
+    onError: (err: any) => {
+      setHistoricalAlert(err?.message || 'Save failed');
+      setTimeout(() => setHistoricalAlert(null), 4000);
     }
   });
 
@@ -186,7 +343,7 @@ export function TrackingContent() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['trackingLogs'] });
-      queryClient.invalidateQueries({ queryKey: ['vehiclesData'] });
+      queryClient.invalidateQueries({ queryKey: ['assignedVehicles'] });
       setIsUpdateModalOpen(false);
       setSelectedVehicle(null);
     }
@@ -194,16 +351,11 @@ export function TrackingContent() {
 
   const inlineUpdateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string, data: any }) => {
-      const res = await fetch(`/api/vehicles/${id}/update`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
-      });
-      if (!res.ok) throw new Error('Failed to update vehicle');
-      return res.json();
+      const { error } = await supabase.from('vehicles').update(data).eq('id', id);
+      if (error) throw error;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['vehiclesData'] });
+      queryClient.invalidateQueries({ queryKey: ['assignedVehicles'] });
       queryClient.invalidateQueries({ queryKey: ['trackingLogs'] });
     }
   });
@@ -211,6 +363,37 @@ export function TrackingContent() {
   const handleInlineChange = (id: string, property: string, value: string) => {
     inlineUpdateMutation.mutate({ id, data: { [property]: value } });
   };
+
+  const nominateFromTrackingMutation = useMutation({
+    mutationFn: async (vehicle: any) => {
+      const { error: nomError } = await supabase.from('nominations').insert([{
+        vehicle_id: vehicle.id,
+        driver_name: vehicle.driver || "N/A",
+        horse_no: vehicle.horse || "N/A",
+        trailer_no: vehicle.trailer || "N/A",
+        contact: vehicle.driverRecord?.phone || vehicle.driver_phone || "N/A",
+        status: 'PENDING',
+        created_by: authUser?.id || null
+      }]);
+      if (nomError) throw nomError;
+
+      const { error: notifError } = await supabase.from('notifications').insert([{
+        title: 'Truck Ready for Nomination',
+        message: `Truck ${vehicle.id} (${vehicle.driver || 'No Driver'}) has been flagged for nomination from the tracking board.`,
+        type: 'NOMINATION',
+        target_department: 'Operations',
+        read: false
+      }]);
+      if (notifError) throw notifError;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['nominationsData'] });
+      alert('Truck flagged for nomination. Operations has been notified.');
+    },
+    onError: (err: any) => {
+      alert(`Error: ${err.message}`);
+    }
+  });
 
   const handleUpdate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,24 +429,25 @@ export function TrackingContent() {
      setIsUpdateModalOpen(true);
   };
   
-  const filteredVehicles = vehicles?.filter((v: any) => {
-    const num = parseInt(v.id.replace('H', ''), 10);
-    if (!(num >= 32 && num <= 69)) return false;
+  const filteredVehicles = liveVehicles?.filter((v: any) => {
     if (searchQuery && !v.id.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+    if (!v.liveLocation || !v.liveLocation.trim()) return false;
     return true;
   }) || [];
 
   const groupedVehicles = statusOptions.map((status) => ({
      status: status.toUpperCase(),
      originalStatus: status,
-     vehicles: filteredVehicles.filter((v: any) => v.status === status)
+     vehicles: filteredVehicles.filter((v: any) => v.liveStatus === status)
   })).filter(g => g.vehicles.length > 0);
 
   const stats = {
-     toYard: filteredVehicles.filter((v: any) => v.status === 'Enroute to Yard').length,
-     toMine: filteredVehicles.filter((v: any) => v.status === 'Enroute to Mine').length,
-     breakdowns: filteredVehicles.filter((v: any) => v.status === 'Breakdown').length,
-     workshop: filteredVehicles.filter((v: any) => v.status === 'Workshop').length,
+     toYard: filteredVehicles.filter((v: any) => v.liveStatus === 'Enroute to Yard').length,
+     toMine: filteredVehicles.filter((v: any) => v.liveStatus === 'Enroute to Mine').length,
+     inYard: filteredVehicles.filter((v: any) => v.liveStatus === 'In the Yard').length,
+     breakdowns: filteredVehicles.filter((v: any) => v.liveStatus === 'Breakdown').length,
+     workshop: filteredVehicles.filter((v: any) => v.liveStatus === 'Workshop').length,
+     outOfFuel: filteredVehicles.filter((v: any) => v.liveStatus === 'Out of Fuel').length,
      total: filteredVehicles.length
   };
 
@@ -316,13 +500,15 @@ export function TrackingContent() {
 
         {/* Legend */}
         <div className="flex flex-wrap items-center gap-4 text-[10px] uppercase font-bold tracking-wider text-gray-400">
-           {statusOptions.map(status => {
-              const colorDot = status === 'Enroute to Yard' ? 'text-[#3B82F6]'
-                           : status === 'Enroute to Mine' ? 'text-[#22C55E]'
-                           : status === 'Offloaded' ? 'text-[#14B8A6]'
-                           : status === 'Workshop' ? 'text-[#F59E0B]'
-                           : status === 'Breakdown' ? 'text-[#EF4444]'
-                           : 'text-gray-500';
+            {statusOptions.map(status => {
+               const colorDot = status === 'Enroute to Yard' ? 'text-[#3B82F6]'
+                            : status === 'Enroute to Mine' ? 'text-[#22C55E]'
+                            : status === 'Offloaded' ? 'text-[#14B8A6]'
+                            : status === 'In the Yard' ? 'text-[#818CF8]'
+                            : status === 'Workshop' ? 'text-[#F59E0B]'
+                            : status === 'Breakdown' ? 'text-[#EF4444]'
+                            : status === 'Out of Fuel' ? 'text-[#EAB308]'
+                            : 'text-gray-500';
               return (
                 <div key={status} className="flex items-center gap-1.5">
                    <span className={colorDot}>●</span>
@@ -336,9 +522,22 @@ export function TrackingContent() {
       <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
         {/* Main Body (Left: Tables) */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
-           {loadingVehicles ? (
+           {loadingAssigned ? (
               <div className="flex h-full items-center justify-center">
                  <Loader2 className="animate-spin text-gray-500" />
+              </div>
+           ) : selectedDate === todayStr && hourlyTrackingRows !== undefined && hourlyTrackingRows.length === 0 ? (
+              <div className="py-16 text-center text-gray-500 font-mono text-sm border-2 border-dashed border-white/10 rounded-2xl">
+                 <div className="flex flex-col items-center gap-4">
+                    <Clock size={40} className="text-gray-600" />
+                    <div>
+                       <div className="text-base font-bold text-gray-400 mb-1">No Hourly Updates Yet</div>
+                       <div className="text-xs text-gray-500 max-w-md mx-auto leading-relaxed">
+                          The live fleet board will populate once hourly tracking data is recorded for today.
+                          Click the <span className="text-blue-400 font-bold">Hourly Updates</span> button above to begin logging positions.
+                       </div>
+                    </div>
+                 </div>
               </div>
            ) : groupedVehicles.length === 0 ? (
               <div className="py-12 text-center text-gray-500 font-mono text-sm border-2 border-dashed border-white/10 rounded-2xl">
@@ -346,7 +545,8 @@ export function TrackingContent() {
               </div>
            ) : (
              groupedVehicles.map((group) => {
-                const style = statusStyles[group.originalStatus];
+                 const style = statusStyles[group.originalStatus];
+                 const isEnrouteToYard = group.originalStatus === 'Enroute to Yard';
                 return (
                  <div key={group.status} className={cn("rounded-2xl border overflow-hidden", style?.tableClass)}>
                     <div className={cn("px-4 py-2 flex items-center justify-between font-bold text-sm tracking-widest", style?.titleClass)}>
@@ -362,83 +562,133 @@ export function TrackingContent() {
                                 <th className="p-3 font-medium w-40">DRIVER</th>
                                 <th className="p-3 font-medium w-48">LOCATION</th>
                                 <th className="p-3 font-medium w-48">EXPECTED (ETA)</th>
-                                <th className="p-3 font-medium w-44">OFFLOAD POINT</th>
-                                <th className="p-3 font-medium min-w-[220px]">CHIEF COMMENT</th>
+                                 {!isEnrouteToYard && <th className="p-3 font-medium w-44">OFFLOAD POINT</th>}
+                                 <th className="p-3 font-medium min-w-[220px]">CHIEF COMMENT</th>
                              </tr>
                           </thead>
                           <tbody className="divide-y divide-white/5 font-mono text-[11px] sm:text-xs">
                              {group.vehicles.map((v: any, index: number) => {
-                                const currentCommentInOptions = commentOptions.includes(v.comment);
-                                return (
-                                   <tr key={v.id} className="hover:bg-white/5 transition-colors cursor-pointer" onClick={() => openUpdateModal(v)}>
-                                      <td className="p-3 text-gray-500 text-center">{index + 1}</td>
-                                      <td className="p-3 font-bold text-white tracking-wider">{v.id}</td>
-                                      <td className="p-3 text-gray-300 font-sans">{v.driver}</td>
-                                      
-                                      {/* Location Dropdown */}
-                                      <td className="p-2" onClick={(e) => e.stopPropagation()}>
-                                         <select 
-                                            value={v.location || ''}
-                                            onChange={(e) => handleInlineChange(v.id, 'location', e.target.value)}
-                                            className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors"
-                                         >
-                                            <option value="" disabled>Select Location...</option>
-                                            {locationOptions.map(loc => (
-                                               <option key={loc} value={loc}>{loc}</option>
-                                            ))}
-                                         </select>
-                                      </td>
+                                 const currentCommentInOptions = commentOptions.includes(v.liveComment);
+                                 return (
+                                    <tr key={v.id} className="hover:bg-white/5 transition-colors cursor-pointer" onClick={() => openUpdateModal(v)}>
+                                       <td className="p-3 text-gray-500 text-center">{index + 1}</td>
+                                       <td className="p-3 font-bold text-white tracking-wider">{v.id}</td>
+                                       <td className="p-3 text-gray-300 font-sans">{v.driver}</td>
+                                       
+                                       {/* Location Dropdown — writes to hourly_tracking for real-time accuracy */}
+                                        <td className="p-2" onClick={(e) => e.stopPropagation()}>
+                                           <select 
+                                              value={v.liveLocation || ''}
+                                              onChange={(e) => {
+                                                const hourKey = `${new Date().getHours()}:00`;
+                                                updateHourlyMutation.mutate({
+                                                  fleetNo: v.id,
+                                                  hour: hourKey,
+                                                  value: e.target.value,
+                                                 driverName: v.driver || v.driverRecord?.full_name || ''
+                                               });
+                                             }}
+                                             className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors"
+                                          >
+                                             <option value="" disabled>Select Location...</option>
+                                             {locationOptions.map(loc => (
+                                                <option key={loc} value={loc}>{loc}</option>
+                                             ))}
+                                          </select>
+                                       </td>
 
-                                      {/* ETA Dropdown */}
-                                      <td className="p-2" onClick={(e) => e.stopPropagation()}>
-                                         <select 
-                                            value={v.expectedDate || ''}
-                                            onChange={(e) => handleInlineChange(v.id, 'expectedDate', e.target.value)}
-                                            className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors font-mono"
-                                         >
-                                            <option value="">N/A</option>
-                                            {getEtaOptions().map(opt => (
-                                               <option key={opt} value={opt}>{opt}</option>
-                                            ))}
-                                         </select>
-                                      </td>
+                                       {/* ETA Dropdown */}
+                                       <td className="p-2" onClick={(e) => e.stopPropagation()}>
+                                          {isEnrouteToYard ? (
+                                             <select 
+                                                value={v.expectedDate || ''}
+                                                onChange={(e) => handleInlineChange(v.id, 'expectedDate', e.target.value)}
+                                                className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors font-mono"
+                                             >
+                                                <option value="">N/A</option>
+                                                {getSimpleEtaOptions().map(opt => (
+                                                   <option key={opt} value={opt}>{opt}</option>
+                                                ))}
+                                             </select>
+                                          ) : (
+                                             <select 
+                                                value={v.expectedDate || ''}
+                                                onChange={(e) => handleInlineChange(v.id, 'expectedDate', e.target.value)}
+                                                className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors font-mono"
+                                             >
+                                                <option value="">N/A</option>
+                                                {getEtaOptions().map(opt => (
+                                                   <option key={opt} value={opt}>{opt}</option>
+                                                ))}
+                                             </select>
+                                          )}
+                                       </td>
 
-                                      {/* Offload Point Dropdown */}
-                                      <td className="p-2" onClick={(e) => e.stopPropagation()}>
-                                         <select 
-                                            value={v.offloadLocation || 'None'}
-                                            onChange={(e) => {
-                                               const val = e.target.value;
-                                               handleInlineChange(v.id, 'offloadLocation', val === 'None' ? '' : val);
-                                            }}
-                                            className={cn(
-                                               "w-full max-w-[150px] bg-[#18181B] border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors",
-                                               v.status === 'Offloaded' ? 'text-[#2DD4BF] border-[#0D9488]/30 font-bold' : 'text-gray-400'
-                                            )}
-                                         >
-                                            <option value="None">None</option>
-                                            {offloadOptions.map(opt => (
-                                               <option key={opt} value={opt}>{opt}</option>
-                                            ))}
-                                         </select>
-                                      </td>
+                                       {/* Offload Point Dropdown */}
+                                       {!isEnrouteToYard && (
+                                          <td className="p-2" onClick={(e) => e.stopPropagation()}>
+                                             <select 
+                                                value={v.offloadLocation || 'None'}
+                                                onChange={(e) => {
+                                                   const val = e.target.value;
+                                                   handleInlineChange(v.id, 'offloadLocation', val === 'None' ? '' : val);
+                                                }}
+                                                 className={cn(
+                                                    "w-full max-w-[150px] bg-[#18181B] border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors",
+                                                    v.liveStatus === 'Offloaded' ? 'text-[#2DD4BF] border-[#0D9488]/30 font-bold' : 'text-gray-400'
+                                                 )}
+                                             >
+                                                <option value="None">None</option>
+                                                {offloadOptions.map(opt => (
+                                                   <option key={opt} value={opt}>{opt}</option>
+                                                ))}
+                                             </select>
+                                          </td>
+                                       )}
 
-                                      {/* Comment Dropdown */}
-                                      <td className="p-2" onClick={(e) => e.stopPropagation()}>
-                                         <select 
-                                            value={v.comment || ''}
-                                            onChange={(e) => handleInlineChange(v.id, 'comment', e.target.value)}
-                                            className="w-full max-w-[220px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors truncate"
-                                         >
-                                            <option value="">-- Quick Comment --</option>
-                                            {commentOptions.map(opt => (
-                                               <option key={opt} value={opt}>{opt}</option>
-                                            ))}
-                                            {!currentCommentInOptions && v.comment && (
-                                               <option key={v.comment} value={v.comment}>{v.comment} (Custom)</option>
-                                            )}
-                                         </select>
-                                      </td>
+                                       {/* Comment & Action */}
+                                       <td className="p-2" onClick={(e) => e.stopPropagation()}>
+                                          {isEnrouteToYard ? (
+                                             <div className="flex items-center gap-2">
+                                                <input 
+                                                   type="text"
+                                                   defaultValue={v.liveComment || v.comment || ''}
+                                                   onBlur={(e) => {
+                                                      const val = e.target.value.trim();
+                                                      if (val) handleInlineChange(v.id, 'comment', val);
+                                                   }}
+                                                   onKeyDown={(e) => {
+                                                      if (e.key === 'Enter') {
+                                                         (e.target as HTMLInputElement).blur();
+                                                      }
+                                                   }}
+                                                   placeholder="Type comment..."
+                                                   className="flex-1 min-w-0 bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs focus:border-white/30 outline-none hover:bg-[#202024] transition-colors"
+                                                />
+                                                <button
+                                                   onClick={() => nominateFromTrackingMutation.mutate(v)}
+                                                   disabled={nominateFromTrackingMutation.isPending}
+                                                   className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-3 py-1 rounded-lg text-xs transition-colors whitespace-nowrap cursor-pointer"
+                                                >
+                                                   {nominateFromTrackingMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : 'Nominate'}
+                                                </button>
+                                             </div>
+                                          ) : (
+                                             <select 
+                                                value={v.liveComment || v.comment || ''}
+                                                onChange={(e) => handleInlineChange(v.id, 'comment', e.target.value)}
+                                                className="w-full max-w-[220px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors truncate"
+                                             >
+                                                <option value="">-- Quick Comment --</option>
+                                                {commentOptions.map(opt => (
+                                                   <option key={opt} value={opt}>{opt}</option>
+                                                ))}
+                                                {!currentCommentInOptions && v.liveComment && (
+                                                   <option key={v.liveComment} value={v.liveComment}>{v.liveComment} (Custom)</option>
+                                                )}
+                                             </select>
+                                          )}
+                                       </td>
                                    </tr>
                                 );
                              })}
@@ -498,30 +748,34 @@ export function TrackingContent() {
               <div className="mt-8 pt-6">
                  <h3 className="font-bold text-sm text-gray-400 mb-4 tracking-widest uppercase text-[11px]">Quick Fleet Matrix</h3>
                  <div className="grid grid-cols-2 gap-6">
-                    <div>
-                       <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.toYard}</div>
-                       <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Total Trucks to Yard</div>
-                    </div>
-                    <div>
-                       <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.toMine}</div>
-                       <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">To the Mine</div>
-                    </div>
-                    <div>
-                       <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.breakdowns}</div>
-                       <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Total Breakdowns</div>
-                    </div>
-                    <div>
-                       <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.workshop}</div>
-                       <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">In Workshop</div>
-                    </div>
-                    <div className="col-span-2 pt-4 border-t border-white/5 flex items-center justify-between">
+                     <div>
+                        <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.toYard}</div>
+                        <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Total Trucks to Yard</div>
+                     </div>
+                     <div>
+                        <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.toMine}</div>
+                        <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">To the Mine</div>
+                     </div>
+                     <div>
+                        <div className="text-3xl font-black text-indigo-400 font-mono leading-none mb-1">{stats.inYard}</div>
+                        <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">In the Yard</div>
+                     </div>
+                     <div>
+                        <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.breakdowns}</div>
+                        <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Total Breakdowns</div>
+                     </div>
+                     <div>
+                        <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.workshop}</div>
+                        <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">In Workshop</div>
+                     </div>
+                     <div className="col-span-2 pt-4 border-t border-white/5 flex items-center justify-between">
                        <div>
                           <div className="text-3xl font-black text-emerald-400 font-mono leading-none mb-1">{stats.total}</div>
                           <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Total Fleet Size</div>
                        </div>
                        <div className="text-right">
-                          <div className="text-3xl font-black text-red-500 font-mono leading-none mb-1">0</div>
-                          <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Trucks Out of Diesel</div>
+                           <div className="text-3xl font-black text-yellow-500 font-mono leading-none mb-1">{stats.outOfFuel}</div>
+                           <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Trucks Out of Diesel</div>
                        </div>
                     </div>
                  </div>
@@ -532,31 +786,31 @@ export function TrackingContent() {
 
       {/* Quick Update Modal */}
       {isUpdateModalOpen && (
-         <div className="absolute inset-0 z-50 bg-[#0E0E11]/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="w-full max-w-lg bg-[#18181B] border border-white/10 rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200">
-               <div className="p-6 border-b border-white/10 flex items-center justify-between">
+         <div className="absolute inset-0 z-50 bg-bg-base/80 dark:bg-[#0E0E11]/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-lg bg-bg-surface border border-border-subtle rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200">
+               <div className="p-6 border-b border-border-subtle flex items-center justify-between">
                   {selectedVehicle ? (
                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-[#3B82F6]/10 text-[#60A5FA] border border-[#3B82F6]/20 rounded-xl flex items-center justify-center font-bold font-mono">
+                        <div className="w-10 h-10 bg-[#3B82F6]/10 text-blue-600 dark:text-[#60A5FA] border border-[#3B82F6]/20 rounded-xl flex items-center justify-center font-bold font-mono">
                            {selectedVehicle.id}
                         </div>
                         <div>
-                           <h3 className="font-bold text-white">Movement Update</h3>
-                           <div className="text-xs text-gray-400">{selectedVehicle.driver}</div>
+                           <h3 className="font-bold text-text-bright">Movement Update</h3>
+                           <div className="text-xs text-text-muted">{selectedVehicle.driver}</div>
                         </div>
                      </div>
                   ) : (
                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-white/5 text-white border border-white/10 rounded-xl flex items-center justify-center font-bold">
+                        <div className="w-10 h-10 bg-bg-sidebar text-text-bright border border-border-subtle rounded-xl flex items-center justify-center font-bold">
                            <Plus size={18} />
                         </div>
                         <div>
-                           <h3 className="font-bold text-white">New Movement Update</h3>
-                           <div className="text-xs text-gray-400">Select an active vehicle to update</div>
+                           <h3 className="font-bold text-text-bright">New Movement Update</h3>
+                           <div className="text-xs text-text-muted">Select an active vehicle to update</div>
                         </div>
                      </div>
                   )}
-                  <button onClick={() => setIsUpdateModalOpen(false)} className="text-gray-400 hover:text-white p-2 rounded-full hover:bg-white/5 transition-colors">
+                  <button onClick={() => setIsUpdateModalOpen(false)} className="text-text-muted hover:text-text-bright p-2 rounded-full hover:bg-bg-sidebar/50 transition-colors">
                      <X size={18} />
                   </button>
                </div>
@@ -564,17 +818,17 @@ export function TrackingContent() {
                <form onSubmit={handleUpdate} className="p-6 space-y-5">
                   {!selectedVehicle && (
                      <div className="space-y-1.5">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest px-1">Select Active Vehicle</label>
+                        <label className="text-[10px] font-bold text-text-muted uppercase tracking-widest px-1">Select Active Vehicle</label>
                         <select 
                            required
                            onChange={e => {
                              const v = filteredVehicles.find(v => v.id === e.target.value);
                              if (v) setSelectedVehicle(v);
                            }}
-                           className="w-full bg-[#0E0E11] border border-white/10 rounded-xl p-3 text-sm text-white focus:border-white/30 outline-none"
+                           className="w-full bg-bg-base border border-border-subtle rounded-xl p-3 text-sm text-text-bright focus:border-text-muted outline-none"
                         >
-                           <option value="" disabled selected>Select vehicle...</option>
-                           {filteredVehicles.map(v => <option key={v.id} value={v.id}>{v.id} - {v.driver}</option>)}
+                           <option value="" disabled selected className="bg-bg-surface text-text-base">Select vehicle...</option>
+                           {filteredVehicles.map(v => <option key={v.id} value={v.id} className="bg-bg-surface text-text-base">{v.id} - {v.driver}</option>)}
                         </select>
                      </div>
                   )}
@@ -582,15 +836,15 @@ export function TrackingContent() {
                   {selectedVehicle && (
                      <div className="space-y-5 animate-in slide-in-from-top-2">
                         <div className="space-y-1.5">
-                           <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest px-1">Current Status Category</label>
+                           <label className="text-[10px] font-bold text-text-muted uppercase tracking-widest px-1">Current Status Category</label>
                            <select 
                            required
                            value={formData.status}
                            onChange={e => setFormData({...formData, status: e.target.value})}
-                           className="w-full bg-[#0E0E11] border border-white/10 rounded-xl p-3 text-sm text-white focus:border-white/30 outline-none"
+                           className="w-full bg-bg-base border border-border-subtle rounded-xl p-3 text-sm text-text-bright focus:border-text-muted outline-none"
                            >
-                              <option value="" disabled>Select Status...</option>
-                              {statusOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                              <option value="" disabled className="bg-bg-surface text-text-base">Select Status...</option>
+                              {statusOptions.map(opt => <option key={opt} value={opt} className="bg-bg-surface text-text-base">{opt}</option>)}
                            </select>
                         </div>
 
@@ -602,54 +856,54 @@ export function TrackingContent() {
                                  required
                                  value={formData.offloadLocation}
                                  onChange={e => setFormData({...formData, offloadLocation: e.target.value})}
-                                 className="w-full bg-[#14B8A6]/5 border border-[#14B8A6]/20 rounded-xl p-3 text-sm text-white focus:border-[#14B8A6]/50 outline-none"
+                                 className="w-full bg-[#14B8A6]/5 border border-[#14B8A6]/20 rounded-xl p-3 text-sm text-text-bright focus:border-[#14B8A6]/50 outline-none"
                                  >
-                                    <option value="" disabled>Select Drop-off Point...</option>
-                                    <option value="Urea Plant">Urea Plant</option>
-                                    <option value="Marcopolo">Marcopolo</option>
-                                    <option value="Mazabuka Hub">Mazabuka Hub</option>
-                                    <option value="Other">Other</option>
+                                    <option value="" disabled className="bg-bg-surface text-text-base">Select Drop-off Point...</option>
+                                    <option value="Urea Plant" className="bg-bg-surface text-text-base">Urea Plant</option>
+                                    <option value="Marcopolo" className="bg-bg-surface text-text-base">Marcopolo</option>
+                                    <option value="Mazabuka Hub" className="bg-bg-surface text-text-base">Mazabuka Hub</option>
+                                    <option value="Other" className="bg-bg-surface text-text-base">Other</option>
                                  </select>
                               </div>
                            </div>
                         )}
 
                         <div className="space-y-1.5">
-                           <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest px-1">Current Location (Optional)</label>
+                           <label className="text-[10px] font-bold text-text-muted uppercase tracking-widest px-1">Current Location (Optional)</label>
                            <input 
                            value={formData.location}
                            onChange={e => setFormData({...formData, location: e.target.value})}
                            placeholder="e.g. Mazabuka Junction"
-                           className="w-full bg-[#0E0E11] border border-white/10 rounded-xl p-3 text-sm text-white focus:border-white/30 outline-none"
+                           className="w-full bg-bg-base border border-border-subtle rounded-xl p-3 text-sm text-text-bright focus:border-text-muted outline-none"
                            />
                         </div>
 
                         <div className="space-y-1.5">
-                           <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest px-1">Officer's Comment</label>
+                           <label className="text-[10px] font-bold text-text-muted uppercase tracking-widest px-1">Officer's Comment</label>
                            <textarea 
                            required
                            rows={3}
                            value={formData.comment}
                            onChange={e => setFormData({...formData, comment: e.target.value})}
                            placeholder="Details about the movement, delays, or issues..."
-                           className="w-full bg-[#0E0E11] border border-white/10 rounded-xl p-3 text-sm text-white focus:border-white/30 outline-none resize-none"
+                           className="w-full bg-bg-base border border-border-subtle rounded-xl p-3 text-sm text-text-bright focus:border-text-muted outline-none resize-none"
                            />
                         </div>
                      </div>
                   )}
                   
-                  <div className="pt-4 border-t border-white/10 flex gap-3">
+                  <div className="pt-4 border-t border-border-subtle flex gap-3">
                      <button 
                         type="button"
                         onClick={() => setIsUpdateModalOpen(false)}
-                        className="flex-1 bg-[#0E0E11] border border-white/10 text-white font-bold py-3.5 rounded-xl hover:bg-white/5 transition-all"
+                        className="flex-1 bg-bg-base border border-border-subtle text-text-bright font-bold py-3.5 rounded-xl hover:bg-bg-sidebar transition-all"
                      >
                         Cancel
                      </button>
                      <button 
                         type="submit"
                         disabled={!selectedVehicle || updateMutation.isPending}
-                        className="flex-1 bg-white text-black font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 hover:opacity-90 transition-all disabled:opacity-50"
+                        className="flex-1 bg-text-bright text-bg-surface font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 hover:opacity-90 transition-all disabled:opacity-50"
                      >
                         {updateMutation.isPending ? <Loader2 size={16} className="animate-spin" /> : 'Save Update'}
                      </button>
@@ -661,48 +915,46 @@ export function TrackingContent() {
 
       {/* My Fleet Modal */}
       {isMyFleetOpen && (
-         <div className="absolute inset-0 z-50 bg-[#0E0E11]/90 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="w-full max-w-4xl bg-[#18181B] border border-white/10 rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 h-[85vh] flex flex-col">
+         <div className="absolute inset-0 z-50 bg-bg-base/80 dark:bg-[#0E0E11]/90 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-4xl bg-bg-surface border border-border-subtle rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 h-[85vh] flex flex-col">
                {/* Modal Header */}
-               <div className="p-6 border-b border-white/15 flex items-center justify-between shrink-0 bg-[#121215]">
+               <div className="p-6 border-b border-border-subtle flex items-center justify-between shrink-0 bg-bg-sidebar/50">
                   <div className="flex items-center gap-3">
-                     <div className="w-10 h-10 bg-[#3B82F6]/10 text-[#60A5FA] border border-[#3B82F6]/20 rounded-xl flex items-center justify-center">
+                     <div className="w-10 h-10 bg-[#3B82F6]/10 text-blue-600 dark:text-[#60A5FA] border border-[#3B82F6]/20 rounded-xl flex items-center justify-center">
                         <Truck size={20} />
                      </div>
                      <div>
-                        <h3 className="font-bold text-lg text-white">My Fleet Overview</h3>
-                        <p className="text-xs text-gray-400 font-mono">List of all active transport trucks in Kinetic Labs fleet</p>
+                        <h3 className="font-bold text-lg text-text-bright">My Fleet Overview</h3>
+                        <p className="text-xs text-text-muted font-mono">List of all active transport trucks in Kinetic Labs fleet</p>
                      </div>
                   </div>
                   <div className="flex items-center gap-4">
                      {/* Search bar specifically for My Fleet */}
                      <div className="relative flex items-center w-[220px]">
-                        <Search size={14} className="absolute left-3 text-gray-400" />
+                        <Search size={14} className="absolute left-3 text-text-muted" />
                         <input 
                            type="text" 
                            value={fleetSearchQuery}
                            onChange={e => setFleetSearchQuery(e.target.value)}
                            placeholder="Filter Fleet (e.g. H044, Daniel)"
-                           className="w-full bg-[#0E0E11] border border-white/10 rounded-xl py-1.5 pl-9 pr-4 text-xs text-white focus:border-white/30 outline-none"
+                           className="w-full bg-bg-base border border-border-subtle rounded-xl py-1.5 pl-9 pr-4 text-xs text-text-bright focus:border-text-muted outline-none"
                         />
                      </div>
-                     <button onClick={() => setIsMyFleetOpen(false)} className="text-gray-400 hover:text-white p-2 rounded-full hover:bg-white/5 transition-colors">
+                     <button onClick={() => setIsMyFleetOpen(false)} className="text-text-muted hover:text-text-bright p-2 rounded-full hover:bg-bg-sidebar/50 transition-colors">
                         <X size={20} />
                      </button>
                   </div>
                </div>
 
                {/* Dialog Scroll Body */}
-               <div className="flex-1 overflow-y-auto p-6 bg-[#0E0E11]/15 flex flex-col min-h-0">
-                  {loadingVehicles ? (
+               <div className="flex-1 overflow-y-auto p-6 bg-bg-base/20 flex flex-col min-h-0">
+                  {loadingAssigned ? (
                      <div className="flex h-40 items-center justify-center">
-                        <Loader2 className="animate-spin text-gray-500" />
+                        <Loader2 className="animate-spin text-text-muted" />
                      </div>
                   ) : (() => {
-                     const modalFiltered = vehicles?.filter((v: any) => {
-                        const num = parseInt(v.id.replace('H', ''), 10);
-                        if (!(num >= 32 && num <= 69)) return false;
-                        if (fleetSearchQuery) {
+                      const modalFiltered = assignedVehicles?.filter((v: any) => {
+                         if (fleetSearchQuery) {
                            const q = fleetSearchQuery.toLowerCase();
                            return v.id.toLowerCase().includes(q) || 
                                   v.driver.toLowerCase().includes(q) || 
@@ -714,7 +966,7 @@ export function TrackingContent() {
 
                      if (modalFiltered.length === 0) {
                         return (
-                           <div className="py-12 text-center text-gray-500 font-mono text-sm border-2 border-dashed border-white/10 rounded-2xl">
+                           <div className="py-12 text-center text-text-muted font-mono text-sm border-2 border-dashed border-border-subtle rounded-2xl">
                               No vehicle in fleet matched your search "{fleetSearchQuery}".
                            </div>
                         );
@@ -726,23 +978,25 @@ export function TrackingContent() {
                      return (
                         <div className="flex flex-col gap-6 h-full min-h-0">
                            {/* Horizontal scrollbar of fleet numbers */}
-                           <div className="bg-[#121215]/80 border border-white/10 rounded-2xl p-4 shrink-0">
+                           <div className="bg-bg-sidebar/80 border border-border-subtle rounded-2xl p-4 shrink-0">
                               <div className="flex items-center justify-between mb-3">
-                                 <span className="text-[10px] uppercase font-mono tracking-wider text-gray-400">SELECT FLEET VEHICLE ({modalFiltered.length} Active)</span>
+                                 <span className="text-[10px] uppercase font-mono tracking-wider text-text-muted">SELECT FLEET VEHICLE ({modalFiltered.length} Active)</span>
                                  {fleetSearchQuery && (
-                                    <span className="text-[10px] text-blue-400 font-mono">Filtered view</span>
+                                    <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono">Filtered view</span>
                                  )}
                               </div>
-                              <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-white/15 scrollbar-track-transparent">
-                                 {modalFiltered.map((v: any) => {
-                                    const isActive = v.id === currentSelectedId;
-                                    
-                                    const dotColor = v.status === 'Enroute to Yard' ? 'bg-[#3B82F6]'
-                                                   : v.status === 'Enroute to Mine' ? 'bg-[#22C55E]'
-                                                   : v.status === 'Offloaded' ? 'bg-[#2DD4BF]'
-                                                   : v.status === 'Breakdown' ? 'bg-[#F87171]'
-                                                   : v.status === 'Workshop' ? 'bg-[#FBBF24]'
-                                                   : 'bg-white';
+                              <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-text-muted/15 scrollbar-track-transparent">
+                                  {modalFiltered.map((v: any) => {
+                                     const isActive = v.id === currentSelectedId;
+                                     
+                                      const dotColor = v.status === 'Enroute to Yard' ? 'bg-[#3B82F6]'
+                                                     : v.status === 'Enroute to Mine' ? 'bg-[#22C55E]'
+                                                     : v.status === 'Offloaded' ? 'bg-[#2DD4BF]'
+                                                     : v.status === 'In the Yard' ? 'bg-[#818CF8]'
+                                                     : v.status === 'Breakdown' ? 'bg-[#F87171]'
+                                                     : v.status === 'Workshop' ? 'bg-[#FBBF24]'
+                                                     : v.status === 'Out of Fuel' ? 'bg-[#EAB308]'
+                                                     : 'bg-text-bright';
 
                                     return (
                                        <button
@@ -753,7 +1007,7 @@ export function TrackingContent() {
                                              "shrink-0 min-w-[76px] h-9 rounded-xl border flex items-center justify-center transition-all font-mono text-xs font-bold",
                                              isActive 
                                                 ? "bg-blue-600 border-blue-500 text-white shadow-md shadow-blue-500/25" 
-                                                : "bg-[#0E0E11] border-white/5 hover:border-white/20 hover:bg-white/[0.02] text-gray-300"
+                                                : "bg-bg-base border-border-subtle hover:border-text-muted/30 hover:bg-bg-sidebar/30 text-text-base"
                                           )}
                                        >
                                           {v.id}
@@ -767,21 +1021,21 @@ export function TrackingContent() {
                            {selectedActiveVehicle ? (
                               <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch min-h-0 flex-1 overflow-y-auto">
                                  {/* LEFT COLUMN: DRIVER INFORMATION & SPECS */}
-                                 <div className="md:col-span-5 bg-[#18181B]/50 border border-white/10 rounded-2xl p-5 flex flex-col justify-between">
+                                 <div className="md:col-span-5 bg-bg-sidebar/30 border border-border-subtle rounded-2xl p-5 flex flex-col justify-between">
                                     <div className="space-y-4">
-                                       <div className="flex items-center gap-4 border-b border-white/5 pb-4">
+                                       <div className="flex items-center gap-4 border-b border-border-subtle pb-4">
                                           <img 
                                              src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${selectedActiveVehicle.driver}`} 
                                              alt={selectedActiveVehicle.driver} 
-                                             className="w-14 h-14 rounded-2xl ring-2 ring-blue-500/50 bg-[#0E0E11] object-cover shrink-0" 
+                                             className="w-14 h-14 rounded-2xl ring-2 ring-blue-500/50 bg-bg-base object-cover shrink-0" 
                                              referrerPolicy="no-referrer" 
                                           />
                                           <div className="min-w-0">
-                                             <div className="text-[10px] uppercase font-bold tracking-widest text-[#60A5FA]">Active Driver</div>
-                                             <h4 className="text-base font-black text-white truncate font-sans uppercase">{selectedActiveVehicle.driver}</h4>
-                                             <div className="text-[10px] text-gray-400 font-mono mt-0.5 flex items-center gap-1">
-                                                <span className="text-gray-500 font-sans">NRC:</span>
-                                                <span className="text-gray-300 font-bold">{selectedActiveVehicle.driverDetails?.nrc || "N/A"}</span>
+                                             <div className="text-[10px] uppercase font-bold tracking-widest text-blue-600 dark:text-[#60A5FA]">Active Driver</div>
+                                             <h4 className="text-base font-black text-text-bright truncate font-sans uppercase">{selectedActiveVehicle.driver}</h4>
+                                             <div className="text-[10px] text-text-muted font-mono mt-0.5 flex items-center gap-1">
+                                                <span className="text-text-muted font-sans">NRC:</span>
+                                                <span className="text-text-base font-bold">{selectedActiveVehicle.driverDetails?.nrc || "N/A"}</span>
                                              </div>
                                           </div>
                                        </div>
@@ -789,19 +1043,22 @@ export function TrackingContent() {
                                        <div className="space-y-3">
                                           {/* Driver contact and hardware specs */}
                                           <div className="grid grid-cols-2 gap-2">
-                                             <div className="bg-[#0E0E11]/60 p-2.5 rounded-xl border border-white/5">
-                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-gray-500">Phone Contact</span>
-                                                <span className="text-[10px] font-mono font-bold text-gray-300 block truncate mt-0.5">{selectedActiveVehicle.driverDetails?.phone || "N/A"}</span>
+                                             <div className="bg-bg-base/60 p-2.5 rounded-xl border border-border-subtle">
+                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-text-muted">Phone Contact</span>
+                                                <span className="text-[10px] font-mono font-bold text-text-base block truncate mt-0.5">{selectedActiveVehicle.driverDetails?.phone || "N/A"}</span>
                                              </div>
-                                             <div className="bg-[#0E0E11]/60 p-2.5 rounded-xl border border-white/5">
-                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-gray-500">Truck Status</span>
+                                             <div className="bg-bg-base/60 p-2.5 rounded-xl border border-border-subtle">
+                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-text-muted">Truck Status</span>
                                                 <span className={cn(
                                                    "text-[10px] font-bold block truncate mt-0.5 uppercase",
-                                                   selectedActiveVehicle.status === "Enroute to Yard" ? "text-blue-400"
-                                                   : selectedActiveVehicle.status === "Enroute to Mine" ? "text-emerald-400"
-                                                   : selectedActiveVehicle.status === "Offloaded" ? "text-teal-400"
-                                                   : selectedActiveVehicle.status === "Breakdown" ? "text-red-400"
-                                                   : "text-amber-400"
+                                                   selectedActiveVehicle.status === "Enroute to Yard" ? "text-blue-600 dark:text-blue-400"
+                                                   : selectedActiveVehicle.status === "Enroute to Mine" ? "text-emerald-600 dark:text-emerald-400"
+                                                   : selectedActiveVehicle.status === "Offloaded" ? "text-teal-600 dark:text-teal-400"
+                                                   : selectedActiveVehicle.status === "In the Yard" ? "text-indigo-600 dark:text-indigo-400"
+                                                   : selectedActiveVehicle.status === "Breakdown" ? "text-red-600 dark:text-red-400"
+                                                   : selectedActiveVehicle.status === "Workshop" ? "text-amber-600 dark:text-amber-400"
+                                                   : selectedActiveVehicle.status === "Out of Fuel" ? "text-yellow-600 dark:text-yellow-400"
+                                                   : "text-text-base"
                                                 )}>
                                                    {selectedActiveVehicle.status}
                                                 </span>
@@ -809,46 +1066,46 @@ export function TrackingContent() {
                                           </div>
 
                                           <div className="grid grid-cols-2 gap-2">
-                                             <div className="bg-[#0E0E11]/60 p-2.5 rounded-xl border border-white/5">
-                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-gray-500">Horse Plate</span>
-                                                <span className="text-[10px] font-mono text-gray-300 block truncate mt-0.5">{selectedActiveVehicle.horse || "N/A"}</span>
+                                             <div className="bg-bg-base/60 p-2.5 rounded-xl border border-border-subtle">
+                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-text-muted">Horse Plate</span>
+                                                <span className="text-[10px] font-mono text-text-base block truncate mt-0.5">{selectedActiveVehicle.horse || "N/A"}</span>
                                              </div>
-                                             <div className="bg-[#0E0E11]/60 p-2.5 rounded-xl border border-white/5">
-                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-gray-500">Trailer Plate</span>
-                                                <span className="text-[10px] font-mono text-gray-300 block truncate mt-0.5">{selectedActiveVehicle.trailer || "N/A"}</span>
+                                             <div className="bg-bg-base/60 p-2.5 rounded-xl border border-border-subtle">
+                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-text-muted">Trailer Plate</span>
+                                                <span className="text-[10px] font-mono text-text-base block truncate mt-0.5">{selectedActiveVehicle.trailer || "N/A"}</span>
                                              </div>
                                           </div>
 
                                           {/* Telemetries */}
                                           <div className="grid grid-cols-2 gap-2">
-                                             <div className="bg-[#0E0E11]/60 p-2.5 rounded-xl border border-white/5">
-                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-gray-500 mb-0.5">Fuel Level</span>
+                                             <div className="bg-bg-base/60 p-2.5 rounded-xl border border-border-subtle">
+                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-text-muted mb-0.5">Fuel Level</span>
                                                 <div className="flex items-center gap-1.5 mt-0.5">
-                                                   <div className="flex-1 h-1.5 bg-white/10 rounded-full overflow-hidden">
+                                                   <div className="flex-1 h-1.5 bg-text-muted/10 rounded-full overflow-hidden">
                                                       <div 
                                                          className={cn("h-full rounded-full", (selectedActiveVehicle.telemetry?.fuel || 0) < 20 ? 'bg-red-500' : 'bg-orange-500')} 
                                                          style={{ width: `${selectedActiveVehicle.telemetry?.fuel || 0}%` }} 
                                                       />
                                                    </div>
-                                                   <span className="text-[9px] text-gray-300 font-bold font-mono">{selectedActiveVehicle.telemetry?.fuel || 0}%</span>
+                                                   <span className="text-[9px] text-text-base font-bold font-mono">{selectedActiveVehicle.telemetry?.fuel || 0}%</span>
                                                 </div>
                                              </div>
-                                             <div className="bg-[#0E0E11]/60 p-2.5 rounded-xl border border-white/5">
-                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-gray-500">Current Speed</span>
-                                                <span className="text-[10px] font-mono text-gray-200 font-bold block truncate mt-0.5">{selectedActiveVehicle.telemetry?.speed || 0} KM/H</span>
+                                             <div className="bg-bg-base/60 p-2.5 rounded-xl border border-border-subtle">
+                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-text-muted">Current Speed</span>
+                                                <span className="text-[10px] font-mono text-text-base font-bold block truncate mt-0.5">{selectedActiveVehicle.telemetry?.speed || 0} KM/H</span>
                                              </div>
                                           </div>
 
                                           <div className="grid grid-cols-1 gap-2">
-                                             <div className="bg-[#0E0E11]/60 p-2.5 rounded-xl border border-white/5">
-                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-gray-500">Latest Recorded Location</span>
-                                                <span className="text-[10px] text-blue-400 font-bold block truncate mt-0.5">{selectedActiveVehicle.location || "Transit"}</span>
+                                             <div className="bg-bg-base/60 p-2.5 rounded-xl border border-border-subtle">
+                                                <span className="block text-[8px] uppercase tracking-wider font-bold text-text-muted">Latest Recorded Location</span>
+                                                <span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold block truncate mt-0.5">{selectedActiveVehicle.location || "Transit"}</span>
                                              </div>
                                           </div>
 
                                           <div>
-                                             <span className="block text-[8px] uppercase tracking-wider font-bold text-gray-500">Latest Comment</span>
-                                             <div className="text-[10px] text-gray-400 font-mono bg-[#0E0E11]/80 py-1.5 px-2.5 rounded-lg border border-white/5 mt-0.5 italic truncate uppercase">
+                                             <span className="block text-[8px] uppercase tracking-wider font-bold text-text-muted">Latest Comment</span>
+                                             <div className="text-[10px] text-text-base font-mono bg-bg-base/80 py-1.5 px-2.5 rounded-lg border border-border-subtle mt-0.5 italic truncate uppercase">
                                                 {selectedActiveVehicle.comment || "STABLE & ENROUTE"}
                                              </div>
                                           </div>
@@ -861,39 +1118,39 @@ export function TrackingContent() {
                                           setIsMyFleetOpen(false);
                                           openUpdateModal(selectedActiveVehicle);
                                        }}
-                                       className="w-full bg-[#0E0E11] border border-white/10 hover:border-[#3B82F6]/30 text-gray-300 hover:text-white hover:bg-[#3B82F6]/10 font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all mt-4"
+                                       className="w-full bg-bg-base border border-border-subtle hover:border-blue-500/30 text-text-base hover:text-blue-600 hover:bg-blue-500/5 font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all mt-4"
                                     >
                                        <Plus size={12} /> Update Status
                                     </button>
                                  </div>
 
                                  {/* RIGHT COLUMN: TRIPS DONE & PERFORMANCE */}
-                                 <div className="md:col-span-7 bg-[#111115]/40 border border-white/10 rounded-2xl p-5 flex flex-col justify-between">
+                                 <div className="md:col-span-7 bg-bg-sidebar/20 border border-border-subtle rounded-2xl p-5 flex flex-col justify-between">
                                     <div className="space-y-4 col-span-5 h-full">
-                                       <h4 className="text-xs uppercase tracking-wider font-black text-white flex items-center gap-2 border-b border-white/5 pb-2">
-                                          <Route size={14} className="text-emerald-400" />
+                                       <h4 className="text-xs uppercase tracking-wider font-black text-text-bright flex items-center gap-2 border-b border-border-subtle pb-2">
+                                          <Route size={14} className="text-emerald-500" />
                                           <span>Trips Done & Activity Logs</span>
                                        </h4>
 
                                        {/* Core Stats indicators */}
                                        <div className="grid grid-cols-3 gap-3">
                                           <div className="bg-emerald-500/5 border border-emerald-500/10 p-3 rounded-xl text-center">
-                                             <span className="block text-2xl font-mono font-black text-emerald-400 leading-none">{selectedActiveVehicle.tripsMade || 0}</span>
-                                             <span className="block text-[8px] uppercase font-bold text-gray-400 tracking-wider mt-1">Trips Completed</span>
+                                             <span className="block text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400 leading-none">{selectedActiveVehicle.tripsMade || 0}</span>
+                                             <span className="block text-[8px] uppercase font-bold text-text-muted tracking-wider mt-1">Trips Completed</span>
                                           </div>
                                           <div className="bg-teal-500/5 border border-teal-500/10 p-3 rounded-xl text-center">
-                                             <span className="block text-2xl font-mono font-black text-teal-400 leading-none">{selectedActiveVehicle.offloadsMaterials || 0}</span>
-                                             <span className="block text-[8px] uppercase font-bold text-gray-400 tracking-wider mt-1">Materials Offloaded</span>
+                                             <span className="block text-2xl font-mono font-black text-teal-600 dark:text-teal-400 leading-none">{selectedActiveVehicle.offloadsMaterials || 0}</span>
+                                             <span className="block text-[8px] uppercase font-bold text-text-muted tracking-wider mt-1">Materials Offloaded</span>
                                           </div>
                                           <div className="bg-purple-500/5 border border-purple-500/10 p-3 rounded-xl text-center">
-                                             <span className="block text-xl font-mono font-black text-purple-400 leading-none truncate">{(selectedActiveVehicle.telemetry?.mileage || 15124).toLocaleString()}</span>
-                                             <span className="block text-[8px] uppercase font-bold text-gray-400 tracking-wider mt-1">Mileage (KM)</span>
+                                             <span className="block text-xl font-mono font-black text-purple-600 dark:text-purple-400 leading-none truncate">{(selectedActiveVehicle.telemetry?.mileage || 15124).toLocaleString()}</span>
+                                             <span className="block text-[8px] uppercase font-bold text-text-muted tracking-wider mt-1">Mileage (KM)</span>
                                           </div>
                                        </div>
 
                                        {/* Recent trip deliveries logs */}
                                        <div className="space-y-2">
-                                          <h5 className="text-[9px] uppercase font-black tracking-widest text-[#60A5FA] font-mono">Real-Time Movement Timeline</h5>
+                                          <h5 className="text-[9px] uppercase font-black tracking-widest text-blue-600 dark:text-[#60A5FA] font-mono">Real-Time Movement Timeline</h5>
                                           
                                           {/* Combine matching real logs from database & simulated detailed historic completed trips */}
                                           {(() => {
@@ -932,32 +1189,32 @@ export function TrackingContent() {
                                                 <div className="space-y-2.5 max-h-[190px] overflow-y-auto pr-1">
                                                    {/* First render active / real matching movement updates if any */}
                                                    {matchedLogs.map((log: any) => (
-                                                      <div key={log.id} className="bg-[#1C1C24] border border-blue-500/15 rounded-xl p-2.5 relative flex items-start gap-2.5">
-                                                         <div className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0 mt-1.5 animate-pulse" />
+                                                      <div key={log.id} className="bg-bg-base/80 border border-blue-500/15 rounded-xl p-2.5 relative flex items-start gap-2.5">
+                                                         <div className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0 mt-1.5 animate-pulse" />
                                                          <div className="min-w-0 flex-1">
                                                             <div className="flex items-center justify-between gap-2">
-                                                               <span className="text-[9px] text-[#60A5FA] font-mono font-black uppercase">LIVE ACTIVE LOG</span>
-                                                               <span className="text-[8px] text-gray-500 font-mono">{new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                                                               <span className="text-[9px] text-blue-600 dark:text-[#60A5FA] font-mono font-black uppercase">LIVE ACTIVE LOG</span>
+                                                               <span className="text-[8px] text-text-muted font-mono">{new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                                                             </div>
-                                                            <div className="text-[10px] text-white font-black uppercase mt-0.5">{log.status} at {log.location}</div>
-                                                            <p className="text-[9px] text-gray-405 mt-1 truncate uppercase font-sans italic">"{log.comment}"</p>
+                                                            <div className="text-[10px] text-text-bright font-black uppercase mt-0.5">{log.status} at {log.location}</div>
+                                                            <p className="text-[9px] text-text-muted mt-1 truncate uppercase font-sans italic">"{log.comment}"</p>
                                                          </div>
                                                       </div>
                                                    ))}
 
                                                    {/* Render historical completed trips */}
                                                    {pastTripsList.map((trip) => (
-                                                      <div key={trip.id} className="bg-[#0E0E11]/45 border border-white/5 rounded-xl p-2.5 flex items-start gap-2.5">
-                                                         <div className="w-5 h-5 rounded-full bg-emerald-500/15 border border-emerald-500/20 flex items-center justify-center shrink-0 text-emerald-400 font-bold text-xs">
+                                                      <div key={trip.id} className="bg-bg-base/40 border border-border-subtle rounded-xl p-2.5 flex items-start gap-2.5">
+                                                         <div className="w-5 h-5 rounded-full bg-emerald-500/15 border border-emerald-500/20 flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400 font-bold text-xs">
                                                             ✓
                                                          </div>
                                                          <div className="min-w-0 flex-1">
                                                             <div className="flex items-center justify-between gap-2">
-                                                               <span className="text-[9px] text-emerald-400 font-mono font-black uppercase">TRIP COMPLETE</span>
-                                                               <span className="text-[8px] text-gray-500 font-mono">{trip.timestamp}</span>
+                                                               <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-mono font-black uppercase">TRIP COMPLETE</span>
+                                                               <span className="text-[8px] text-text-muted font-mono">{trip.timestamp}</span>
                                                             </div>
-                                                            <div className="text-[10px] text-gray-200 mt-0.5 font-bold uppercase">{trip.route}</div>
-                                                            <p className="text-[9px] text-gray-400 mt-0.5 truncate uppercase font-sans italic">Cargo: {trip.materials} • {trip.description}</p>
+                                                            <div className="text-[10px] text-text-base mt-0.5 font-bold uppercase">{trip.route}</div>
+                                                            <p className="text-[9px] text-text-muted mt-0.5 truncate uppercase font-sans italic">Cargo: {trip.materials} • {trip.description}</p>
                                                          </div>
                                                       </div>
                                                    ))}
@@ -968,13 +1225,13 @@ export function TrackingContent() {
                                     </div>
 
                                     {/* Small footer tag */}
-                                    <div className="text-[8px] text-center text-gray-500 uppercase font-mono tracking-widest border-t border-white/5 pt-2 mt-2">
+                                    <div className="text-[8px] text-center text-text-muted uppercase font-mono tracking-widest border-t border-border-subtle pt-2 mt-2">
                                        Verified Logistics Payload • System Secure
                                     </div>
                                  </div>
                               </div>
                            ) : (
-                              <div className="py-12 text-center text-gray-505 font-mono text-sm border-2 border-dashed border-white/10 rounded-2xl">
+                              <div className="py-12 text-center text-text-muted font-mono text-sm border-2 border-dashed border-border-subtle rounded-2xl">
                                  Please click on an active fleet number to view driver and trip details.
                               </div>
                            )}
@@ -984,10 +1241,10 @@ export function TrackingContent() {
                </div>
 
                {/* Modal Footer */}
-               <div className="p-4 border-t border-white/5 bg-[#121215] flex justify-end gap-3 shrink-0">
+               <div className="p-4 border-t border-border-subtle bg-bg-sidebar flex justify-end gap-3 shrink-0">
                   <button 
                      onClick={() => setIsMyFleetOpen(false)}
-                     className="bg-white text-black font-bold px-6 py-2 rounded-xl text-xs hover:opacity-95 transition-opacity"
+                     className="bg-text-bright text-bg-surface font-bold px-6 py-2 rounded-xl text-xs hover:opacity-95 transition-opacity"
                   >
                      Close Panel
                   </button>
@@ -998,261 +1255,374 @@ export function TrackingContent() {
 
       {/* Hourly Updates Spreadsheet Modal */}
       {isHourlyUpdateOpen && (
-         <div className="absolute inset-0 z-50 bg-[#0E0E11]/95 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="w-full max-w-[95vw] h-[90vh] bg-[#18181B] border border-white/10 rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 flex flex-col">
+         <div className="absolute inset-0 z-50 bg-bg-base/85 dark:bg-[#0E0E11]/95 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-[95vw] h-[90vh] bg-bg-surface border border-border-subtle rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 flex flex-col">
                {/* Modal Header */}
-               <div className="p-6 border-b border-white/15 flex flex-col md:flex-row md:items-center justify-between gap-4 shrink-0 bg-[#121215]">
+               <div className="p-6 border-b border-border-subtle flex flex-col md:flex-row md:items-center justify-between gap-4 shrink-0 bg-bg-sidebar/50">
                   <div className="flex items-center gap-3">
-                     <div className="w-12 h-12 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-2xl flex items-center justify-center">
+                     <div className="w-12 h-12 bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 border border-emerald-500/20 rounded-2xl flex items-center justify-center">
                         <Clock size={24} />
                      </div>
                      <div>
-                        <h3 className="font-bold text-lg text-white font-sans flex items-center gap-2">
+                        <h3 className="font-bold text-lg text-text-bright font-sans flex items-center gap-2">
                            <span>GPS Truck Information Tracking Table</span>
-                           <span className="text-[10px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-normal">Active Hourly Tracker</span>
+                           <span className="text-[10px] bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-normal">Active Hourly Tracker</span>
                         </h3>
-                        <p className="text-xs text-gray-400 font-mono">Real-time spreadsheet logs of daily positional updates (8:00-17:00)</p>
+                        <p className="text-xs text-text-muted font-mono">Real-time spreadsheet logs of daily positional updates (8:00-17:00)</p>
                      </div>
                   </div>
                   
-                  <div className="flex flex-wrap items-center gap-4">
-                     {/* Search bar specifically for hourly matrix */}
+                   <div className="flex flex-wrap items-center gap-4">
+                      {/* Date picker for back-dating */}
+                      <input
+                         type="date"
+                         value={toInputDate(selectedDate)}
+                         onChange={(e) => {
+                           setSelectedDate(fromInputDate(e.target.value));
+                           setHistoricalAlert(null);
+                         }}
+                         className="bg-bg-base border border-border-subtle rounded-xl px-3 py-2 text-xs text-text-bright font-mono outline-none focus:border-white/30 cursor-pointer"
+                      />
+
+                      {/* Save Report button */}
+                      {isEditable && (
+                        <button
+                          onClick={async () => {
+                            if (saving) return;
+                            setSaving(true);
+                            try {
+                              await generateReport('trucking', selectedDate, selectedDate);
+                              setHistoricalAlert('Report saved successfully!');
+                              setTimeout(() => setHistoricalAlert(null), 2500);
+                            } catch {
+                              setHistoricalAlert('Failed to save report');
+                              setTimeout(() => setHistoricalAlert(null), 2500);
+                            } finally {
+                              setSaving(false);
+                            }
+                          }}
+                          disabled={saving}
+                          className="bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold px-5 py-2 rounded-xl text-xs transition-colors uppercase tracking-wider disabled:opacity-50 flex items-center gap-2"
+                        >
+                          {saving ? <Loader2 size={14} className="animate-spin" /> : null}
+                          {saving ? 'Saving...' : 'Save Report'}
+                        </button>
+                      )}
+
+                      {/* Search bar specifically for hourly matrix */}
                      <div className="relative flex items-center w-[220px]">
-                        <Search size={14} className="absolute left-3 text-gray-400" />
+                        <Search size={14} className="absolute left-3 text-text-muted" />
                         <input 
                            type="text" 
                            value={hourlySearchQuery}
                            onChange={e => setHourlySearchQuery(e.target.value)}
                            placeholder="Filter Fleet Row (e.g. H32, JELLY)"
-                           className="w-full bg-[#0E0E11] border border-white/10 rounded-xl py-2 pl-9 pr-4 text-xs text-white focus:border-white/30 outline-none placeholder:text-gray-500"
+                           className="w-full bg-bg-base border border-border-subtle rounded-xl py-2 pl-9 pr-4 text-xs text-text-bright focus:border-text-muted outline-none placeholder:text-text-muted/65"
                         />
                      </div>
                      
-                     <button onClick={() => setIsHourlyUpdateOpen(false)} className="text-gray-400 hover:text-white p-2 rounded-full hover:bg-white/5 transition-colors">
+                     <button onClick={() => setIsHourlyUpdateOpen(false)} className="text-text-muted hover:text-text-bright p-2 rounded-full hover:bg-bg-sidebar/50 transition-colors">
                         <X size={20} />
                      </button>
                   </div>
                </div>
 
-               {/* spreadsheet-like coordinate bar */}
-               <div className="px-6 py-3 bg-[#111114] border-b border-white/5 shrink-0 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-6 text-xs text-gray-400">
-                     <div className="flex items-center gap-2">
-                        <span className="font-mono text-gray-500 uppercase">Trainer Name:</span>
-                        <input
-                           type="text"
-                           defaultValue="DANIEL CHEMEBE MANDALO"
-                           onChange={(e) => {
-                              if (hourlyTrackingLogs && hourlyTrackingLogs.length > 0) {
-                                 hourlyTrackingLogs.forEach((row: any) => {
-                                    updateHourlyMutation.mutate({ fleetNo: row.fleetNo, trainer: e.target.value });
-                                 });
-                              }
-                           }}
-                           className="bg-[#0E0E11] border border-white/10 rounded px-2.5 py-1 text-white text-xs font-mono font-bold outline-none focus:border-white/20 uppercase w-[220px]"
-                        />
-                     </div>
-                     <div className="flex items-center gap-2">
-                        <span className="font-mono text-gray-500 uppercase">Log Date:</span>
-                        <input
-                           type="text"
-                           defaultValue="23/05/2026"
-                           onChange={(e) => {
-                              if (hourlyTrackingLogs && hourlyTrackingLogs.length > 0) {
-                                 hourlyTrackingLogs.forEach((row: any) => {
-                                    updateHourlyMutation.mutate({ fleetNo: row.fleetNo, date: e.target.value });
-                                 });
-                              }
-                           }}
-                           className="bg-[#0E0E11] border border-white/10 rounded px-2.5 py-1 text-white text-xs font-mono font-bold outline-none focus:border-white/20 w-[110px]"
-                        />
-                     </div>
-                  </div>
+                 {/* spreadsheet-like coordinate bar */}
+                 <div className="px-6 py-3 bg-bg-sidebar/30 border-b border-border-subtle shrink-0 flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-6 text-text-muted">
+                       <div className="flex items-center gap-2">
+                          <span className="font-mono text-text-muted uppercase">Trainer Name:</span>
+                          <span className="bg-bg-base border border-border-subtle rounded px-2.5 py-1 text-text-bright text-xs font-mono font-bold uppercase">{authUser?.name || 'N/A'}</span>
+                       </div>
+                       <div className="flex items-center gap-2">
+                          <span className="font-mono text-text-muted uppercase">Log Date:</span>
+                          <span className="bg-bg-base border border-border-subtle rounded px-2.5 py-1 text-text-bright text-xs font-mono font-bold">{selectedDate}</span>
+                       </div>
+                    </div>
 
-                  <div className="flex items-center gap-3">
-                     <div className="flex items-center gap-1.5 text-emerald-400 font-mono text-[10px] bg-emerald-400/10 px-2.5 py-1 rounded-lg border border-emerald-400/20">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                        AUTO-SAVED IN REALTIME TO ACTIVE FLEET BOARD
-                     </div>
-                  </div>
-               </div>
+                    <div className="flex items-center gap-3">
+                       <div className={cn(
+                          "flex items-center gap-1.5 font-mono text-[10px] px-2.5 py-1 rounded-lg border",
+                          isEditable
+                            ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20"
+                            : "text-yellow-600 dark:text-yellow-400 bg-yellow-500/10 border-yellow-500/20"
+                       )}>
+                          <span className={cn("w-1.5 h-1.5 rounded-full", isEditable ? "bg-emerald-500 dark:bg-emerald-400 animate-pulse" : "bg-yellow-500 dark:bg-yellow-400")} />
+                          {isEditable ? 'LIVE DATA' : 'HISTORICAL DATA'}
+                       </div>
+                    </div>
+                 </div>
 
-               {/* Spreadsheet container with coordinate headers */}
-               <div className="flex-1 overflow-auto bg-[#0E0E11] p-1">
-                  {loadingHourly ? (
-                     <div className="flex h-60 items-center justify-center">
-                        <Loader2 className="animate-spin text-emerald-400" />
-                     </div>
-                  ) : (() => {
-                     const filteredRows = hourlyTrackingLogs?.filter((row: any) => {
+                 {/* Historical data banner */}
+                 {!isEditable && (
+                   <div className="px-6 py-2 bg-yellow-500/15 border-b border-yellow-500/30 shrink-0">
+                     <span className="text-[11px] text-yellow-500 font-bold uppercase tracking-widest flex items-center gap-2">
+                       <span>⚠</span> VIEWING HISTORICAL DATA — READ ONLY
+                     </span>
+                   </div>
+                 )}
+
+                 {/* Toast notification */}
+                 {historicalAlert && (
+                   <div className="absolute top-32 left-1/2 -translate-x-1/2 z-50 bg-yellow-500/90 text-black px-6 py-2.5 rounded-xl text-xs font-bold shadow-lg animate-in fade-in slide-in-from-top-2">
+                     {historicalAlert}
+                   </div>
+                 )}
+
+                {/* Spreadsheet container with coordinate headers */}
+                <div className="flex-1 overflow-auto bg-bg-base p-1">
+                   {loadingAssigned ? (
+                      <div className="flex h-60 items-center justify-center">
+                         <Loader2 className="animate-spin text-emerald-500 dark:text-emerald-400" />
+                      </div>
+                    ) : assignedVehicles?.length === 0 ? (
+                      <div className="flex h-60 items-center justify-center text-text-muted font-mono text-sm">
+                        No vehicles assigned to your account.
+                      </div>
+                    ) : (() => {
+                      const filteredRows = assignedVehicles?.filter((row: any) => {
                         if (!hourlySearchQuery) return true;
                         const q = hourlySearchQuery.toLowerCase();
-                        return row.fleetNo.toLowerCase().includes(q) || 
-                               row.driver.toLowerCase().includes(q) ||
-                               row.remark.toLowerCase().includes(q);
-                     }) || [];
+                        return row.id.toLowerCase().includes(q) ||
+                               row.driver?.toLowerCase().includes(q) ||
+                               row.comment?.toLowerCase().includes(q);
+                      }) || [];
 
-                     return (
-                        <div className="min-w-max border-collapse">
-                           {/* Row coordinate letters mock */}
-                           <div className="flex bg-[#121215] text-[10px] uppercase font-bold tracking-wider font-mono text-gray-400 border-b border-white/15 sticky top-0 z-10 select-none">
-                              <div className="p-3 border-r border-white/10 w-[50px] text-center bg-[#17171C]">SN</div>
-                              <div className="p-3 border-r border-[#ffffff]/10 w-[95px] text-center bg-[#17171C]">DATE</div>
-                              <div className="p-3 border-r border-[#ffffff]/10 w-[190px] bg-[#17171C]">T/NAME</div>
-                              <div className="p-3 border-r border-[#ffffff]/10 w-[85px] text-center bg-[#17171C]">F/NUMBER</div>
-                              <div className="p-3 border-r border-[#ffffff]/10 w-[160px] bg-[#17171C]">DRIVER NAME</div>
-                              
-                              {["8:00", "9:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"].map((hour) => {
-                                 const isHighlight = hour === "13:00";
-                                 return (
-                                    <React.Fragment key={hour}>
-                                       <div 
-                                          className={cn(
-                                             "p-3 border-r border-white/10 w-[100px] text-center shrink-0",
-                                             isHighlight ? "bg-amber-500/20 text-yellow-300 font-extrabold border-amber-500/40" : ""
-                                          )}
-                                       >
-                                          {hour}
-                                       </div>
-                                       <div className="p-3 border-r border-[#3B82F6]/30 w-[125px] text-center shrink-0 bg-[#3B82F6]/5 text-[#60A5FA] font-black text-[9px] uppercase tracking-wider select-none">
-                                          {hour} STATUS
-                                       </div>
-                                    </React.Fragment>
-                                 );
-                              })}
+                      return (
+                         <div className="min-w-max border-collapse">
+                            {/* Row coordinate letters mock */}
+                            <div className="flex bg-bg-sidebar text-[10px] uppercase font-bold tracking-wider font-mono text-text-muted border-b border-border-subtle sticky top-0 z-10 select-none">
+                               <div className="p-3 border-r border-border-subtle w-[50px] text-center bg-bg-sidebar/85">SN</div>
+                               <div className="p-3 border-r border-border-subtle w-[95px] text-center bg-bg-sidebar/85">DATE</div>
+                               <div className="p-3 border-r border-border-subtle w-[190px] bg-bg-sidebar/85">T/NAME</div>
+                               <div className="p-3 border-r border-border-subtle w-[85px] text-center bg-bg-sidebar/85">F/NUMBER</div>
+                               <div className="p-3 border-r border-border-subtle w-[160px] bg-bg-sidebar/85">DRIVER NAME</div>
+                               
+                               {["8:00", "9:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"].map((hour) => {
+                                  const isHighlight = hour === "13:00";
+                                  return (
+                                     <React.Fragment key={hour}>
+                                        <div 
+                                           className={cn(
+                                              "p-3 border-r border-border-subtle w-[100px] text-center shrink-0 bg-bg-sidebar/85",
+                                              isHighlight ? "bg-amber-500/20 text-amber-800 dark:text-yellow-300 font-extrabold border-amber-500/40" : ""
+                                           )}
+                                        >
+                                           {hour}
+                                        </div>
+                                        <div className="p-3 border-r border-[#3B82F6]/30 w-[125px] text-center shrink-0 bg-[#3B82F6]/5 text-blue-600 dark:text-[#60A5FA] font-black text-[9px] uppercase tracking-wider select-none">
+                                           {hour} STATUS
+                                        </div>
+                                     </React.Fragment>
+                                  );
+                               })}
 
-                              <div className="p-3 w-[280px] bg-[#17171C]">REMARK (CHIEF COMMENT)</div>
-                           </div>
+                               <div className="p-3 w-[280px] bg-bg-sidebar/85">REMARK (CHIEF COMMENT)</div>
+                            </div>
 
-                           {/* Row blocks */}
-                           <div className="divide-y divide-white/5 bg-[#141417]/35">
-                              {filteredRows.map((row: any, idx: number) => (
-                                 <div key={row.fleetNo} className="flex hover:bg-white/[0.02] border-b border-white/5 items-center text-xs font-mono transition-colors">
-                                    <div className="p-2.5 border-r border-white/5 w-[50px] text-center text-gray-500 select-none bg-[#121215]/40">{idx + 1}</div>
-                                    <div className="p-2.5 border-r border-white/5 w-[95px] text-center text-gray-400 truncate">{row.date}</div>
-                                    <div className="p-2.5 border-r border-white/5 w-[190px] text-gray-300 truncate uppercase   tracking-tight">{row.trainer}</div>
-                                    <div className="p-2.5 border-r border-white/5 w-[85px] text-center text-teal-400 font-bold">
-                                       <span className="bg-white/5 px-2.5 py-1 rounded border border-white/10 font-bold">H{row.fleetNo}</span>
-                                    </div>
-                                    <div className="p-2.5 border-r border-white/5 w-[160px] text-emerald-400 font-bold truncate uppercase">{row.driver}</div>
+                            {/* Row blocks */}
+                            <div className="divide-y divide-border-subtle bg-bg-surface/50">
+                                {filteredRows.map((row: any, idx: number) => (
+                                   <div key={row.id} className="flex hover:bg-bg-sidebar/20 border-b border-border-subtle items-center text-xs font-mono transition-colors">
+                                     <div className="p-2.5 border-r border-border-subtle w-[50px] text-center text-text-muted select-none bg-bg-sidebar/10">{idx + 1}</div>
+                                     <div className="p-2.5 border-r border-border-subtle w-[95px] text-center text-text-muted truncate">{new Date().toLocaleDateString('en-GB')}</div>
+                                     <div className="p-2.5 border-r border-border-subtle w-[190px] text-text-base truncate uppercase tracking-tight">{authUser?.name || ''}</div>
+                                     <div className="p-2.5 border-r border-border-subtle w-[85px] text-center text-teal-600 dark:text-teal-400 font-bold">
+                                        <span className="bg-bg-sidebar/40 px-2.5 py-1 rounded border border-border-subtle font-bold">{row.id}</span>
+                                     </div>
+                                     <div className="p-2.5 border-r border-border-subtle w-[160px] text-emerald-600 dark:text-emerald-400 font-bold truncate uppercase">{row.driver || row.driverRecord?.full_name || ''}</div>
 
-                                    {/* Hour and Status selector cells in-between */}
-                                    {["8:00", "9:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"].map((hour) => {
-                                       const isHighlight = hour === "13:00";
-                                       const locationVal = row.hours[hour] || "";
-                                       const statusVal = row.hourlyStatuses?.[hour] || row.status || "Enroute to Yard";
-                                       
-                                       // Setup cell drop down colors
-                                       const locationCellClass = locationVal === "YARD" ? "text-blue-400"
-                                                         : locationVal === "LUSAKA" ? "text-amber-500"
-                                                         : locationVal === "KAFUE" ? "text-cyan-400 font-black"
-                                                         : locationVal === "MAZABUKA" ? "text-indigo-400 font-black"
-                                                         : locationVal === "CHIKWE" ? "text-pink-400"
-                                                         : locationVal === "MWEMBA" ? "text-amber-400"
-                                                         : locationVal === "PEMBA" ? "text-rose-400"
-                                                         : locationVal === "MINE" ? "text-emerald-400"
-                                                         : locationVal === "WORKSHOP" ? "text-rose-500 font-black"
-                                                         : "text-white";
+                                     {/* Hour and Status selector cells in-between */}
+                                      {["8:00", "9:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"].map((hour) => {
+                                         const isHighlight = hour === "13:00";
+                                         const hourlyRow = hourlyTrackingRows?.find((h: any) => h.fleet_no === row.id);
+                                         const locationVal = hourlyRow?.hours?.[hour] || "";
+                                         const statusVal = hourlyRow?.hourly_statuses?.[hour] || "";
+                                        
+                                        // Setup cell drop down colors
+                                        const locationCellClass = locationVal === "YARD" ? "text-blue-600 dark:text-blue-400"
+                                                          : locationVal === "LUSAKA" ? "text-amber-600 dark:text-amber-500"
+                                                          : locationVal === "KAFUE" ? "text-cyan-600 dark:text-cyan-400 font-black"
+                                                          : locationVal === "MAZABUKA" ? "text-indigo-600 dark:text-indigo-400 font-black"
+                                                          : locationVal === "CHIKWE" ? "text-pink-600 dark:text-pink-400"
+                                                          : locationVal === "MWEMBA" ? "text-amber-600 dark:text-amber-400"
+                                                          : locationVal === "PEMBA" ? "text-rose-600 dark:text-rose-400"
+                                                          : locationVal === "MINE" ? "text-emerald-600 dark:text-emerald-400"
+                                                          : locationVal === "WORKSHOP" ? "text-rose-600 dark:text-rose-500 font-black"
+                                                          : "text-text-bright";
 
-                                       return (
-                                          <React.Fragment key={hour}>
-                                             {/* Hour Location Picker */}
-                                             <div 
-                                                className={cn(
-                                                   "p-1 border-r border-white/5 w-[100px] h-[40px] flex items-center justify-center shrink-0",
-                                                   isHighlight ? "bg-amber-500/10 border-r-amber-500/30" : ""
-                                                )}
-                                             >
-                                                <select
-                                                   value={locationVal}
-                                                   onChange={(e) => {
-                                                      updateHourlyMutation.mutate({ 
-                                                         fleetNo: row.fleetNo, 
-                                                         hour, 
-                                                         value: e.target.value 
-                                                      });
-                                                   }}
+                                        return (
+                                           <React.Fragment key={hour}>
+                                               {/* Hour Location Picker */}
+                                                <div 
                                                    className={cn(
-                                                      "bg-transparent font-bold h-full w-full outline-none text-center cursor-pointer font-sans text-[11px] py-1 border-none focus:bg-white/10 hover:bg-white/[0.02] rounded select-none uppercase",
-                                                      locationCellClass
+                                                      "relative p-1 border-r border-border-subtle w-[100px] h-[40px] shrink-0",
+                                                      isHighlight ? "bg-amber-500/10 border-r-amber-500/30" : ""
                                                    )}
                                                 >
-                                                   <option value="" className="bg-[#18181B] text-gray-500">- SELECT -</option>
-                                                   {["YARD", "KAFUE", "LUSAKA", "CHIKWE", "MWEMBA", "PEMBA", "CHOMA", "MAZABUKA", "NDEGEZA", "CHILANGA", "ZAF", "WORKSHOP", "MINE", "BAKOKA", "STANDBY"].map((loc) => (
-                                                      <option key={loc} value={loc} className="bg-[#121215] text-white">
-                                                         {loc}
-                                                      </option>
-                                                   ))}
-                                                </select>
-                                             </div>
+                                                     {(() => {
+                                                       const cellKey = `${row.id}-${hour}`;
+                                                       const editValue = locationEditBuffer[cellKey];
+                                                       const displayLocation = editValue !== undefined ? editValue : locationVal;
+                                                       const knownLocations = ["YARD", "KAFUE", "LUSAKA", "CHIKWE", "MWEMBA", "PEMBA", "CHOMA", "MAZABUKA", "NDEGEZA", "CHILANGA", "ZAF", "WORKSHOP", "MINE", "BAKOKA", "STANDBY"];
+                                                       const driverName = row.driver || row.driverRecord?.full_name || '';
+                                                       const hasCustomValue = locationVal !== '' && !knownLocations.includes(locationVal);
+                                                       const showCustomInput = editingCustomLoc.has(cellKey) || hasCustomValue;
+                                                       const saveLocation = (val: string) => {
+                                                         if (!isEditable) {
+                                                           setHistoricalAlert('Historical data is view-only. Select today to edit.');
+                                                           setTimeout(() => setHistoricalAlert(null), 2500);
+                                                           return;
+                                                         }
+                                                         if (val !== locationVal) {
+                                                           updateHourlyMutation.mutate({
+                                                             fleetNo: row.id,
+                                                             hour,
+                                                             value: val,
+                                                             driverName
+                                                           });
+                                                         }
+                                                       };
+                                                       return (
+                                                         <>
+                                                           {showCustomInput ? (
+                                                             <input
+                                                               value={displayLocation}
+                                                               onChange={(e) => {
+                                                                 setLocationEditBuffer(prev => ({ ...prev, [cellKey]: e.target.value }));
+                                                               }}
+                                                               onBlur={(e) => {
+                                                                 const val = e.target.value;
+                                                                 saveLocation(val);
+                                                                 setLocationEditBuffer(prev => {
+                                                                   const next = { ...prev };
+                                                                   delete next[cellKey];
+                                                                   return next;
+                                                                 });
+                                                                 setEditingCustomLoc(prev => {
+                                                                   const n = new Set(prev);
+                                                                   n.delete(cellKey);
+                                                                   return n;
+                                                                 });
+                                                               }}
+                                                               onKeyDown={(e) => {
+                                                                 if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                                               }}
+                                                               className={cn(
+                                                                 "bg-transparent font-bold h-full w-full outline-none text-center font-sans text-[11px] py-1 rounded uppercase",
+                                                                 locationCellClass
+                                                               )}
+                                                             />
+                                                           ) : (
+                                                             <select
+                                                               value={locationVal}
+                                                               onChange={(e) => {
+                                                                 const val = e.target.value;
+                                                                 if (val === '__custom__') {
+                                                                   setEditingCustomLoc(prev => new Set(prev).add(cellKey));
+                                                                 } else {
+                                                                   saveLocation(val);
+                                                                 }
+                                                               }}
+                                                               className="appearance-none bg-transparent font-bold h-full w-full outline-none text-center cursor-pointer font-sans text-[11px] py-1 rounded uppercase"
+                                                             >
+                                                               <option value="" className="bg-bg-surface text-text-muted">-</option>
+                                                               {knownLocations.map(loc => (
+                                                                 <option key={loc} value={loc} className="bg-bg-surface text-text-base">{loc}</option>
+                                                               ))}
+                                                               <option value="__custom__" className="bg-bg-surface text-text-base">Other (Custom)...</option>
+                                                             </select>
+                                                           )}
+                                                         </>
+                                                       );
+                                                     })()}
+                                                 </div>
 
-                                             {/* Hour-specific Status Picker */}
-                                             <div className="p-1 border-r border-[#3B82F6]/20 bg-[#3B82F6]/5 w-[125px] h-[40px] flex items-center justify-center shrink-0">
+                                                {/* Hour-specific Status Picker */}
+                                               <div className="relative p-1 border-r border-border-subtle w-[125px] h-[40px] shrink-0">
                                                 <select
                                                    value={statusVal}
                                                    onChange={(e) => {
-                                                      updateHourlyMutation.mutate({ 
-                                                         fleetNo: row.fleetNo, 
-                                                         hour, 
-                                                         status: e.target.value 
-                                                      });
+                                                      if (!isEditable) {
+                                                        setHistoricalAlert('Historical data is view-only. Select today to edit.');
+                                                        setTimeout(() => setHistoricalAlert(null), 2500);
+                                                        return;
+                                                      }
+                                                       updateHourlyMutation.mutate({ 
+                                                          fleetNo: row.id, 
+                                                          hour, 
+                                                          status: e.target.value,
+                                                          driverName: row.driver || row.driverRecord?.full_name || ''
+                                                       });
                                                    }}
-                                                   className={cn(
-                                                      "bg-transparent font-black h-full w-full outline-none text-center cursor-pointer font-sans text-[10px] py-1 border-none focus:bg-white/10 hover:bg-white/[0.04] rounded select-none uppercase transition-colors",
-                                                      statusVal === "Enroute to Yard" ? "text-[#60A5FA]"
-                                                      : statusVal === "Enroute to Mine" ? "text-[#4ADE80]"
-                                                      : statusVal === "Offloaded" ? "text-[#2DD4BF]"
-                                                      : statusVal === "Breakdown" ? "text-[#F87171]"
-                                                      : statusVal === "Workshop" ? "text-[#FBBF24]"
-                                                      : "text-white"
-                                                   )}
-                                                >
-                                                   <option value="Enroute to Yard" className="bg-[#121215] text-[#60A5FA]">ENROUTE YARD</option>
-                                                   <option value="Enroute to Mine" className="bg-[#121215] text-[#4ADE80]">ENROUTE MINE</option>
-                                                   <option value="Offloaded" className="bg-[#121215] text-[#2DD4BF]">OFFLOADED</option>
-                                                   <option value="Breakdown" className="bg-[#121215] text-[#F87171]">BREAKDOWN</option>
-                                                   <option value="Workshop" className="bg-[#121215] text-[#FBBF24]">WORKSHOP</option>
+                                                  className={cn(
+                                                     "appearance-none font-black h-full w-full outline-none text-center cursor-pointer font-sans text-[10px] py-1 rounded-full select-none uppercase transition-colors",
+                                                     statusVal === "" 
+                                                        ? "border border-dashed border-white/10 text-gray-500 bg-transparent"
+                                                        : statusVal === "Enroute to Yard" ? "border border-[#2563EB] bg-[#2563EB]/20 text-[#60A5FA]"
+                                                        : statusVal === "Enroute to Mine" ? "border border-[#16A34A] bg-[#16A34A]/20 text-[#4ADE80]"
+                                                        : statusVal === "Offloaded" ? "border border-[#0D9488] bg-[#0D9488]/20 text-[#2DD4BF]"
+                                                        : statusVal === "In the Yard" ? "border border-[#4338CA] bg-[#4338CA]/20 text-[#818CF8]"
+                                                        : statusVal === "Breakdown" ? "border border-[#DC2626] bg-[#DC2626]/20 text-[#F87171]"
+                                                        : statusVal === "Workshop" ? "border border-[#D97706] bg-[#D97706]/20 text-[#FBBF24]"
+                                                        : statusVal === "Out of Fuel" ? "border border-[#EAB308] bg-[#EAB308]/20 text-[#FDE047]"
+                                                        : "border border-white/10 text-text-bright bg-transparent"
+                                                  )}
+                                               >
+                                                        <option value="" className="bg-bg-surface text-text-muted">-</option>
+                                                   <option value="Enroute to Yard" className="bg-bg-surface text-blue-600 dark:text-[#60A5FA]">ENROUTE YARD</option>
+                                                    <option value="Enroute to Mine" className="bg-bg-surface text-emerald-600 dark:text-[#4ADE80]">ENROUTE MINE</option>
+                                                    <option value="Offloaded" className="bg-bg-surface text-teal-600 dark:text-[#2DD4BF]">OFFLOADED</option>
+                                                    <option value="In the Yard" className="bg-bg-surface text-indigo-600 dark:text-[#818CF8]">IN THE YARD</option>
+                                                    <option value="Breakdown" className="bg-bg-surface text-red-600 dark:text-[#F87171]">BREAKDOWN</option>
+                                                    <option value="Workshop" className="bg-bg-surface text-amber-600 dark:text-[#FBBF24]">WORKSHOP</option>
+                                                    <option value="Out of Fuel" className="bg-bg-surface text-yellow-400">OUT OF FUEL</option>
                                                 </select>
-                                             </div>
-                                          </React.Fragment>
-                                       );
-                                    })}
+                                                </div>
+                                           </React.Fragment>
+                                        );
+                                     })}
 
-                                    {/* Remark text input */}
-                                    <div className="p-1 w-[280px] h-[40px] flex items-center">
-                                       <input 
-                                          type="text"
-                                          placeholder="Press key to update note..."
-                                          value={row.remark}
-                                          onChange={(e) => {
-                                             updateHourlyMutation.mutate({ 
-                                                fleetNo: row.fleetNo, 
-                                                remark: e.target.value 
-                                             });
-                                          }}
-                                          className="w-full h-full bg-transparent px-2.5 text-xs text-gray-200 border-none outline-none focus:bg-white/5 font-sans placeholder:text-gray-700 rounded uppercase"
-                                       />
-                                    </div>
-                                 </div>
-                              ))}
-                           </div>
-                        </div>
-                     );
-                  })()}
-               </div>
+                                     {/* Remark text input */}
+                                     <div className="p-1 w-[280px] h-[40px] flex items-center">
+                                        <input 
+                                           type="text"
+                                           placeholder="Press key to update note..."
+                                           value={row.comment || ''}
+                                            onChange={(e) => {
+                                               if (!isEditable) {
+                                                 setHistoricalAlert('Historical data is view-only. Select today to edit.');
+                                                 setTimeout(() => setHistoricalAlert(null), 2500);
+                                                 return;
+                                               }
+                                                updateHourlyMutation.mutate({ 
+                                                   fleetNo: row.id, 
+                                                   remark: e.target.value 
+                                                });
+                                            }}
+                                           className="w-full h-full bg-transparent px-2.5 text-xs text-text-base border-none outline-none focus:bg-bg-sidebar/20 font-sans placeholder:text-text-muted/40 rounded uppercase"
+                                        />
+                                     </div>
+                                  </div>
+                               ))}
+                            </div>
+                         </div>
+                      );
+                   })()}
+                </div>
 
-               {/* Modal Footer */}
-               <div className="p-4 border-t border-white/10 bg-[#121215] flex items-center justify-between shrink-0">
-                  <div className="text-[10px] text-gray-500 font-mono tracking-wide uppercase">
-                     Total Monitored Fleet: {hourlyTrackingLogs?.length || 0} Trucks (H32 - H69)
-                  </div>
-                  <button 
-                     onClick={() => setIsHourlyUpdateOpen(false)}
-                     className="bg-emerald-500 text-black font-extrabold px-8 py-2.5 rounded-xl text-xs hover:bg-emerald-450 transition-colors uppercase tracking-wider"
-                  >
-                     Close Spreadsheet Panel
-                  </button>
-               </div>
+                {/* Modal Footer */}
+                <div className="p-4 border-t border-border-subtle bg-bg-sidebar flex items-center justify-between shrink-0">
+                   <div className="text-[10px] text-text-muted font-mono tracking-wide uppercase">
+                       Total Assigned Fleet: {assignedVehicles?.length || 0} Vehicles
+                   </div>
+                   <button 
+                      onClick={() => setIsHourlyUpdateOpen(false)}
+                      className="bg-emerald-500 text-black font-extrabold px-8 py-2.5 rounded-xl text-xs hover:bg-emerald-450 transition-colors uppercase tracking-wider"
+                   >
+                      Close Spreadsheet Panel
+                   </button>
+                </div>
             </div>
          </div>
       )}
@@ -1260,5 +1630,4 @@ export function TrackingContent() {
     </main>
   );
 }
-
 

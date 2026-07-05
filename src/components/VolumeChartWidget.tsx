@@ -40,7 +40,7 @@ export function VolumeChartWidget({ data }: { data: any }) {
                   const data = payload[0].payload;
                   return (
                     <div className="bg-bg-sidebar border border-border-subtle rounded-xl p-3 shadow-xl backdrop-blur-md">
-                      <div className="text-[10px] text-text-muted font-mono mb-2">05.06.2026</div> {/* Hardcoded date for mockup */}
+                      <div className="text-[10px] text-text-muted font-mono mb-2">{data.month} 2026</div>
                       <div className="flex items-center gap-2 text-xs mb-1">
                         <div className="w-1.5 h-1.5 rounded-full bg-status-delivered" />
                         <span className="text-text-muted">Shipments</span>
