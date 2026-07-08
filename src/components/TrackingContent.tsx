@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { getAuthUser } from '../lib/auth';
-import { Loader2, Search, Plus, MapPin, MessageSquare, Clock, Truck, X, Route, Calendar, ChevronDown } from 'lucide-react';
+import { Loader2, Search, Plus, MapPin, MessageSquare, Clock, Truck, X, Route, Calendar, ChevronDown, Save, Check, FileText } from 'lucide-react';
 import { clsx } from 'clsx';
 import { generateReport } from '../lib/reportGenerator';
 import { twMerge } from 'tailwind-merge';
@@ -172,6 +172,8 @@ export function TrackingContent() {
   const [historicalAlert, setHistoricalAlert] = useState<string | null>(null);
   const [locationEditBuffer, setLocationEditBuffer] = useState<Record<string, string>>({});
   const [editingCustomLoc, setEditingCustomLoc] = useState<Set<string>>(new Set());
+  const [isSavingReport, setIsSavingReport] = useState(false);
+  const [reportSavedSuccess, setReportSavedSuccess] = useState(false);
 
 
   const todayStr = new Date().toLocaleDateString('en-GB');
@@ -298,7 +300,7 @@ export function TrackingContent() {
     return assignedVehicles.map((v: any) => {
         const hourly = hourlyByFleet.get(v.id);
         const liveStatus = currentHourValue(hourly?.hourly_statuses) || hourly?.status || v.status;
-        const liveLocation = currentHourValue(hourly?.hours) || '';
+        const liveLocation = currentHourValue(hourly?.hours) || v.location || '';
         const liveComment = hourly?.remark || v.comment || '';
         return { ...v, liveStatus, liveLocation, liveComment };
       });
@@ -318,10 +320,32 @@ export function TrackingContent() {
         p_driver: driverName || '',
       });
       if (error) throw error;
+
+      if (value || status || remark) {
+        const updateData: any = {};
+        if (value) updateData.location = value;
+        if (status) updateData.status = status;
+        if (remark) updateData.comment = remark;
+        if (Object.keys(updateData).length > 0) {
+          await supabase.from('vehicles').update(updateData).eq('id', fleetNo);
+        }
+      }
+
+      if (value || status) {
+        await supabase.from('tracking_logs').insert([{
+          vehicle_id: fleetNo,
+          driver: driverName || 'N/A',
+          location: value || 'Transit',
+          status: status || 'Enroute',
+          comment: remark || `Hourly update (${hour || 'N/A'})`,
+          timestamp: new Date().toISOString()
+        }]);
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['assignedVehicles'] });
       queryClient.invalidateQueries({ queryKey: ['hourlyTracking', selectedDate] });
+      queryClient.invalidateQueries({ queryKey: ['trackingLogs'] });
     },
     onError: (err: any) => {
       setHistoricalAlert(err?.message || 'Save failed');
@@ -331,37 +355,87 @@ export function TrackingContent() {
 
   const updateMutation = useMutation({
     mutationFn: async (newLog: any) => {
-      const res = await fetch('/api/tracking', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-           ...newLog,
-           timestamp: new Date().toISOString()
-        })
+      const { error: vehErr } = await supabase.from('vehicles').update({
+        location: newLog.location,
+        status: newLog.status,
+        comment: newLog.comment
+      }).eq('id', newLog.vehicleId);
+      if (vehErr) throw vehErr;
+
+      const currentHourKey = `${new Date().getHours()}:00`;
+      await supabase.rpc('update_hourly_cell', {
+        p_fleet_no: newLog.vehicleId,
+        p_date: selectedDate,
+        p_hour: currentHourKey,
+        p_location: newLog.location || null,
+        p_status: newLog.status || null,
+        p_remark: newLog.comment || null,
+        p_trainer: authUser?.name || '',
+        p_driver: newLog.driver || ''
       });
-      return res.json();
+
+      const { error: logErr } = await supabase.from('tracking_logs').insert([{
+        vehicle_id: newLog.vehicleId,
+        driver: newLog.driver || 'N/A',
+        location: newLog.location || 'N/A',
+        status: newLog.status || 'Updated',
+        comment: newLog.comment || 'None',
+        timestamp: new Date().toISOString()
+      }]);
+      if (logErr) throw logErr;
+      return true;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['trackingLogs'] });
       queryClient.invalidateQueries({ queryKey: ['assignedVehicles'] });
+      queryClient.invalidateQueries({ queryKey: ['hourlyTracking', selectedDate] });
       setIsUpdateModalOpen(false);
       setSelectedVehicle(null);
     }
   });
 
   const inlineUpdateMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: string, data: any }) => {
+    mutationFn: async ({ id, data, vehicle, property, value }: any) => {
       const { error } = await supabase.from('vehicles').update(data).eq('id', id);
       if (error) throw error;
+
+      if (property === 'location' || property === 'status' || property === 'offloadLocation' || property === 'comment') {
+        const currentHourKey = `${new Date().getHours()}:00`;
+        const newLoc = property === 'location' ? value : (vehicle?.liveLocation || vehicle?.location || null);
+        const newStat = property === 'status' ? value : (vehicle?.liveStatus || vehicle?.status || null);
+        const newRem = property === 'offloadLocation' ? `Offload point: ${value}` : property === 'comment' ? value : (vehicle?.liveComment || vehicle?.comment || null);
+
+        await supabase.rpc('update_hourly_cell', {
+          p_fleet_no: id,
+          p_date: selectedDate,
+          p_hour: currentHourKey,
+          p_location: newLoc,
+          p_status: newStat,
+          p_remark: newRem,
+          p_trainer: authUser?.name || '',
+          p_driver: vehicle?.driver || vehicle?.driverRecord?.full_name || ''
+        });
+
+        await supabase.from('tracking_logs').insert([{
+          vehicle_id: id,
+          driver: vehicle?.driver || vehicle?.driverRecord?.full_name || 'N/A',
+          location: newLoc || 'N/A',
+          status: newStat || 'Updated',
+          comment: newRem || 'None',
+          timestamp: new Date().toISOString()
+        }]);
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['assignedVehicles'] });
       queryClient.invalidateQueries({ queryKey: ['trackingLogs'] });
+      queryClient.invalidateQueries({ queryKey: ['hourlyTracking', selectedDate] });
     }
   });
 
   const handleInlineChange = (id: string, property: string, value: string) => {
-    inlineUpdateMutation.mutate({ id, data: { [property]: value } });
+    const vehicle = assignedVehicles?.find((v: any) => v.id === id);
+    inlineUpdateMutation.mutate({ id, data: { [property]: value }, vehicle, property, value } as any);
   };
 
   const nominateFromTrackingMutation = useMutation({
@@ -451,6 +525,61 @@ export function TrackingContent() {
      total: filteredVehicles.length
   };
 
+  const handleSaveLiveFleetReport = async () => {
+    try {
+      setIsSavingReport(true);
+      const periodStr = new Date().toISOString().split('T')[0];
+      const reportData = {
+        isLiveFleet: true,
+        reportTitle: 'Live Fleet Status Board Snapshot',
+        generatedAt: new Date().toISOString(),
+        stats,
+        groups: groupedVehicles.map(g => ({
+          status: g.status,
+          originalStatus: g.originalStatus,
+          count: g.vehicles.length,
+          vehicles: g.vehicles.map((v: any) => ({
+            id: v.id,
+            driver: v.driver || v.driverRecord?.full_name || 'Unknown',
+            location: v.liveLocation || v.location || '—',
+            eta: v.eta || 'N/A',
+            offloadPoint: v.offloadLocation || 'None',
+            comment: v.liveComment || v.comment || '—'
+          }))
+        }))
+      };
+
+      let { error } = await supabase.from('reports').insert({
+        report_type: 'live_fleet',
+        period_start: periodStr,
+        period_end: periodStr,
+        status: 'ACTIVE',
+        data: reportData
+      });
+
+      // If database constraint valid_report_type has not been updated in Supabase yet, automatically fallback to saving under allowed 'trucking' type with isLiveFleet flag
+      if (error && (error.code === '23514' || error.message?.includes('valid_report_type') || error.message?.includes('check constraint'))) {
+        const { error: fallbackError } = await supabase.from('reports').insert({
+          report_type: 'trucking',
+          period_start: periodStr,
+          period_end: periodStr,
+          status: 'ACTIVE',
+          data: reportData
+        });
+        error = fallbackError;
+      }
+
+      if (error) throw error;
+      setReportSavedSuccess(true);
+      setTimeout(() => setReportSavedSuccess(false), 3000);
+    } catch (err: any) {
+      console.error('Failed to save report:', err);
+      alert('Failed to save Live Fleet report: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsSavingReport(false);
+    }
+  };
+
   return (
     <main className="flex-1 flex flex-col h-full bg-[#0E0E11] text-gray-300 overflow-hidden relative">
       <header className="px-6 py-5 border-b border-white/5 space-y-4 shrink-0">
@@ -458,7 +587,15 @@ export function TrackingContent() {
             <div className="flex items-center text-sm font-medium text-gray-500">
               <span>Kinetic Labs</span>
               <span className="mx-2">/</span>
-              <span className="text-white">LIVE FLEET STATUS BOARD</span>
+              <span className="text-white mr-4">LIVE FLEET STATUS BOARD</span>
+              <button
+                onClick={handleSaveLiveFleetReport}
+                disabled={isSavingReport}
+                className="bg-[#10B981]/20 text-[#34D399] border border-[#10B981]/30 hover:bg-[#10B981]/30 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm"
+              >
+                {isSavingReport ? <Loader2 size={14} className="animate-spin" /> : reportSavedSuccess ? <Check size={14} /> : <Save size={14} />}
+                {isSavingReport ? 'Saving...' : reportSavedSuccess ? 'Report Saved to Reports!' : 'Save Report'}
+              </button>
             </div>
             
             <div className="flex gap-4">
@@ -585,12 +722,17 @@ export function TrackingContent() {
                                                   fleetNo: v.id,
                                                   hour: hourKey,
                                                   value: e.target.value,
-                                                 driverName: v.driver || v.driverRecord?.full_name || ''
-                                               });
-                                             }}
-                                             className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors"
+                                                  status: v.liveStatus || v.status || null,
+                                                  remark: v.liveComment || v.comment || null,
+                                                  driverName: v.driver || v.driverRecord?.full_name || ''
+                                                });
+                                              }}
+                                              className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors"
                                           >
                                              <option value="" disabled>Select Location...</option>
+                                             {v.liveLocation && !locationOptions.includes(v.liveLocation) && (
+                                                <option key="current-live-loc" value={v.liveLocation}>{v.liveLocation}</option>
+                                             )}
                                              {locationOptions.map(loc => (
                                                 <option key={loc} value={loc}>{loc}</option>
                                              ))}

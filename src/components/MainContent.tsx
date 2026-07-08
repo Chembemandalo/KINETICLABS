@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import * as XLSX from 'xlsx';
 
 function cn(...inputs: (string | undefined | null | false)[]) {
   return twMerge(clsx(inputs));
@@ -131,6 +132,25 @@ export function MainContent() {
   const maintenanceCount = (data?.breakdown || 0) + (data?.workshop || 0) || 19;
   const unutilizedCount = Math.max(0, totalFleetCount - onMoveCount - maintenanceCount) || 31;
 
+  const handleExportExcel = () => {
+    if (!data?.vehicles) return;
+    const aoa: any[][] = [['Fleet No', 'Registration', 'Make/Model', 'Status', 'Location', 'Driver']];
+    data.vehicles.forEach((v: any) => {
+      aoa.push([
+        v.fleet_number || '',
+        v.registration_number || '',
+        v.make_model || '',
+        v.status || '',
+        v.current_location || '',
+        v.assigned_driver || ''
+      ]);
+    });
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Fleet Status");
+    XLSX.writeFile(wb, `Kinetic_Dashboard_Fleet_${new Date().toISOString().split('T')[0]}.xlsx`);
+  };
+
   return (
     <main className="flex-1 flex flex-col h-full bg-bg-base overflow-y-auto pb-12 select-none">
       
@@ -176,9 +196,9 @@ export function MainContent() {
 
           {/* Right: Export & Widgets */}
           <div className="flex items-center gap-2 py-2">
-            <button className="bg-bg-surface hover:bg-border-subtle/30 border border-border-subtle rounded-full px-5 py-2.5 text-xs font-bold text-text-bright flex items-center gap-1.5 transition-all shadow-sm cursor-pointer">
+            <button onClick={handleExportExcel} className="bg-bg-surface hover:bg-border-subtle/30 border border-border-subtle rounded-full px-5 py-2.5 text-xs font-bold text-text-bright flex items-center gap-1.5 transition-all shadow-sm cursor-pointer">
               <Download size={14} />
-              <span>Export CSV</span>
+              <span>Export Excel (.xlsx)</span>
             </button>
             <button className="bg-bg-surface hover:bg-border-subtle/30 border border-border-subtle rounded-full px-5 py-2.5 text-xs font-bold text-text-bright flex items-center gap-1.5 transition-all shadow-sm cursor-pointer">
               <SlidersHorizontal size={14} />

@@ -2,11 +2,12 @@ import { useState, Fragment } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { getWeekRange } from '../lib/scoring';
-import { Loader2, Printer, Download, Calendar, Fuel, TrendingUp, Save, Clock, ArrowLeft, FileText } from 'lucide-react';
+import { Loader2, Printer, Download, Calendar, Fuel, TrendingUp, Save, Clock, ArrowLeft, FileText, Truck } from 'lucide-react';
 import { generateReport, getSavedReports, getReportsByDate } from '../lib/reportGenerator';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { getAuthUser } from '../lib/auth';
+import * as XLSX from 'xlsx';
 
 function cn(...inputs: (string | undefined | null | false)[]) {
   return twMerge(clsx(inputs));
@@ -269,13 +270,27 @@ export function ReportsContent() {
   const handlePrint = () => window.print();
 
   const handleExportCSV = () => {
-    let csv = '';
-    const rows: string[][] = [];
+    const rows: any[][] = [];
 
     if (activeReport === 'summary' && summaryData) {
       rows.push(['Status', 'Total']);
       summaryData.summary.forEach((s: any) => rows.push([s.status, String(s.total)]));
       rows.push(['Grand Total', String(summaryData.summary.reduce((a: number, c: any) => a + c.total, 0))]);
+    } else if (activeReport === 'daily' && dailyData) {
+      rows.push(['S/N', 'Fleet No', 'Name', 'Expected Date', 'Comment']);
+      const leftSections = ['enrouteYard', 'enrouteMine', 'offloaded', 'inYard', 'workshop', 'breakdown'];
+      leftSections.forEach(sec => {
+        const list = dailyData.sections?.[sec] || [];
+        list.forEach((it: any) => {
+          rows.push([
+            String(it.sn || ''),
+            String(it.fleet || ''),
+            String(it.name || ''),
+            String(it.expectedDate || ''),
+            String(it.comment || '')
+          ]);
+        });
+      });
     } else if (activeReport === 'fuel' && fuelData) {
       rows.push(['Date', 'Vehicle', 'Driver', 'Location', 'Litres Added', 'Fuel Before', 'Fuel After', 'Shortage Reason']);
       fuelData.forEach((f: any) => rows.push([
@@ -304,14 +319,10 @@ export function ReportsContent() {
       });
     }
 
-    csv = rows.map(r => r.map(c => `"${c.replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${activeReport}-report.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const ws = XLSX.utils.aoa_to_sheet(rows.length > 0 ? rows : [['No Data Available']]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, `${activeReport.toUpperCase()} Report`);
+    XLSX.writeFile(wb, `Kinetic_Logistics_${activeReport}_Report.xlsx`);
   };
 
   return (
@@ -363,9 +374,9 @@ export function ReportsContent() {
           </button>
           <button
             onClick={handleExportCSV}
-            className="bg-text-bright text-bg-base px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 hover:opacity-90 transition-opacity"
+            className="bg-text-bright text-bg-base px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
           >
-            <Download size={16} /> Export CSV
+            <Download size={16} /> Export Excel (.xlsx)
           </button>
         </div>
       </header>
@@ -541,7 +552,7 @@ function SpreadsheetToolbar({ filename, activeCellRef, activeCellValue, onPrint,
         <button onClick={onPrint} className="p-1 hover:bg-gray-100 rounded text-gray-600 cursor-pointer" title="Print (Ctrl+P)">
           <Printer size={13} />
         </button>
-        <button onClick={onExport} className="p-1 hover:bg-gray-100 rounded text-gray-600 cursor-pointer" title="Export CSV">
+        <button onClick={onExport} className="p-1 hover:bg-gray-100 rounded text-gray-600 cursor-pointer" title="Export Excel (.xlsx)">
           <Download size={13} />
         </button>
         <div className="w-[1px] h-4 bg-gray-300 mx-1" />
@@ -697,18 +708,11 @@ function SummaryReport({ data, isLoading }: { data: any, isLoading: boolean }) {
   const handlePrint = () => window.print();
 
   const handleExportCSV = () => {
-    let csv = 'Status,Totals\n';
-    data.summary.forEach((s: any) => {
-      csv += `"${s.status}",${s.total}\n`;
-    });
-    csv += `"Grand Total",${grandTotal}\n`;
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `summary-report.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const aoa = grid.map(row => row.map(cell => cell ? (cell.val !== undefined && cell.val !== null ? cell.val : "") : ""));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Summary Report");
+    XLSX.writeFile(wb, `Kinetic_Logistics_Summary_${data.date.replace(/\s+/g, '_')}.xlsx`);
   };
 
   return (
@@ -1073,29 +1077,11 @@ function DailyReport({ data, isLoading }: { data: any, isLoading: boolean }) {
   const handlePrint = () => window.print();
 
   const handleExportCSV = () => {
-    let csv = '';
-    const rows: string[][] = [['S/N', 'FLEET', 'NAME', 'DATE', 'COMMENT']];
-    
-    leftRows.slice(3).forEach((r) => {
-      if (r[1] && r[1].val) {
-        rows.push([
-          String(r[0]?.val || ''),
-          String(r[1]?.val || ''),
-          String(r[2]?.val || ''),
-          String(r[3]?.val || ''),
-          String(r[4]?.val || '')
-        ]);
-      }
-    });
-
-    csv = rows.map(r => r.map(c => `"${c.replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `daily-report.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const aoa = grid.map(row => row.map(cell => cell ? (cell.val !== undefined && cell.val !== null ? cell.val : "") : ""));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Daily Report");
+    XLSX.writeFile(wb, `Kinetic_Logistics_Daily_${data.date.replace(/\s+/g, '_')}.xlsx`);
   };
 
   return (
@@ -1508,10 +1494,13 @@ function SavedReportsList({ reports, onSelect, isLoading }: { reports: any[]; on
       </h3>
       <div className="grid gap-3">
         {reports.map((r) => {
+          const isLiveFleet = r.report_type === 'live_fleet' || r.data?.isLiveFleet;
           const typeIcon = r.report_type === 'fuel_shortages' ? <Fuel size={16} />
             : r.report_type === 'weekly_summary' ? <TrendingUp size={16} />
+            : isLiveFleet ? <Truck size={16} />
             : <FileText size={16} />;
-          const typeLabel = r.report_type === 'trucking' ? 'Trucking'
+          const typeLabel = isLiveFleet ? 'Live Fleet Status'
+            : r.report_type === 'trucking' ? 'Trucking'
             : r.report_type === 'maintenance' ? 'Maintenance'
             : r.report_type === 'fuel_shortages' ? 'Fuel Shortages'
             : r.report_type === 'weekly_summary' ? 'Weekly Summary'
@@ -1546,7 +1535,9 @@ function SavedReportsList({ reports, onSelect, isLoading }: { reports: any[]; on
 
 function SavedReportViewer({ report, onBack }: { report: any; onBack: () => void }) {
   const d = report.data;
-  const typeLabel = report.report_type === 'trucking' ? 'Trucking'
+  const isLiveFleet = report.report_type === 'live_fleet' || d?.isLiveFleet;
+  const typeLabel = isLiveFleet ? 'Live Fleet Status'
+    : report.report_type === 'trucking' ? 'Trucking'
     : report.report_type === 'maintenance' ? 'Maintenance'
     : report.report_type === 'fuel_shortages' ? 'Fuel Shortages'
     : report.report_type === 'weekly_summary' ? 'Weekly Summary'
@@ -1571,7 +1562,7 @@ function SavedReportViewer({ report, onBack }: { report: any; onBack: () => void
       </div>
 
       {/* Trucking Report */}
-      {report.report_type === 'trucking' && d && (
+      {report.report_type === 'trucking' && !isLiveFleet && d && (
         <div className="space-y-8">
           {d.summary && (
             <div className="max-w-[300px]">
@@ -1843,11 +1834,11 @@ function SavedReportViewer({ report, onBack }: { report: any; onBack: () => void
                   <tbody>
                     {d.workshopLogs.map((w: any, i: number) => (
                       <tr key={w.id || i} className={i % 2 === 0 ? "bg-white" : "bg-gray-50"}>
-                        <td className="border border-gray-300 p-1.5 font-mono">{w.date_entered || w.date}</td>
+                        <td className="border border-gray-300 p-1.5 font-mono">{new Date(w.date_entered).toLocaleDateString('en-GB')}</td>
                         <td className="border border-gray-300 p-1.5 font-bold">{w.vehicle_id}</td>
-                        <td className="border border-gray-300 p-1.5">{w.condition}</td>
-                        <td className="border border-gray-300 p-1.5">{w.description || '—'}</td>
-                        <td className="border border-gray-300 p-1.5 text-center">{w.resolved ? '✓' : '✗'}</td>
+                        <td className="border border-gray-300 p-1.5 font-bold">{w.condition}</td>
+                        <td className="border border-gray-300 p-1.5">{w.description}</td>
+                        <td className="border border-gray-300 p-1.5 text-center">{w.status === 'Resolved' ? '✓' : '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1880,6 +1871,62 @@ function SavedReportViewer({ report, onBack }: { report: any; onBack: () => void
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Live Fleet Report */}
+      {(report.report_type === 'live_fleet' || isLiveFleet) && d && (
+        <div className="space-y-8">
+          {d.stats && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3">
+              {Object.entries(d.stats).map(([key, val]) => (
+                <div key={key} className="bg-gray-50 p-3 rounded-lg border border-gray-200">
+                  <div className="text-lg font-black">{String(val)}</div>
+                  <div className="text-[9px] text-gray-500 font-medium uppercase">{key.replace(/([A-Z])/g, ' $1').trim()}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {d.groups && d.groups.map((group: any, idx: number) => {
+            const isEnrouteToYard = group.originalStatus === 'Enroute to Yard' || group.status === 'ENROUTE TO YARD';
+            return (
+              <div key={group.status || idx} className="space-y-2">
+                <div className="flex items-center justify-between bg-[#4a7c2c] text-white px-3 py-2 border border-[#3d6624] rounded-t-lg">
+                  <span className="text-xs font-black tracking-wider uppercase">{group.status}</span>
+                  <span className="text-xs font-bold">{group.vehicles?.length || group.count || 0} TRUCKS</span>
+                </div>
+                <div className="overflow-x-auto border border-t-0 border-gray-300 rounded-b-lg">
+                  <table className="w-full border-collapse text-[10px]">
+                    <thead className="bg-gray-100 text-gray-600 uppercase font-bold text-[9px]">
+                      <tr>
+                        <th className="border-b border-gray-300 p-2 text-center w-8">#</th>
+                        <th className="border-b border-gray-300 p-2 text-left">Fleet</th>
+                        <th className="border-b border-gray-300 p-2 text-left">Driver</th>
+                        <th className="border-b border-gray-300 p-2 text-left">Location</th>
+                        <th className="border-b border-gray-300 p-2 text-left">Expected (ETA)</th>
+                        {!isEnrouteToYard && <th className="border-b border-gray-300 p-2 text-left">Offload Point</th>}
+                        <th className="border-b border-gray-300 p-2 text-left">Chief Comment</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {(group.vehicles || []).map((v: any, i: number) => (
+                        <tr key={v.id || i} className={i % 2 === 0 ? "bg-white" : "bg-gray-50"}>
+                          <td className="p-2 text-center text-gray-400 font-mono">{i + 1}</td>
+                          <td className="p-2 font-bold text-black font-mono">{v.id}</td>
+                          <td className="p-2 text-gray-800">{v.driver}</td>
+                          <td className="p-2 text-gray-800 font-medium">{v.location}</td>
+                          <td className="p-2 text-gray-600 font-mono">{v.eta || 'N/A'}</td>
+                          {!isEnrouteToYard && <td className="p-2 text-gray-800">{v.offloadPoint || 'None'}</td>}
+                          <td className="p-2 text-gray-800">{v.comment}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
