@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { getAuthUser } from '../lib/auth';
-import { Loader2, Search, Plus, MapPin, MessageSquare, Clock, Truck, X, Route, Calendar, ChevronDown, Save, Check, FileText } from 'lucide-react';
+import { Loader2, Search, Plus, MapPin, MessageSquare, Clock, Truck, X, Route, Calendar, ChevronDown, Save, Check, FileText, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { clsx } from 'clsx';
 import { generateReport } from '../lib/reportGenerator';
 import { twMerge } from 'tailwind-merge';
@@ -174,6 +174,7 @@ export function TrackingContent() {
   const [editingCustomLoc, setEditingCustomLoc] = useState<Set<string>>(new Set());
   const [isSavingReport, setIsSavingReport] = useState(false);
   const [reportSavedSuccess, setReportSavedSuccess] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
 
   const todayStr = new Date().toLocaleDateString('en-GB');
@@ -262,11 +263,7 @@ export function TrackingContent() {
   // Merge hourly tracking data into vehicles to create live records
   function currentHourValue(obj: Record<string, string> | null | undefined): string {
     if (!obj) return '';
-    const now = new Date();
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
-    let bestKey = '';
-    let bestDiff = Infinity;
-    let fallbackKey = '';
+    let latestVal = '';
     let maxMinutes = -1;
 
     for (const [key, value] of Object.entries(obj)) {
@@ -279,16 +276,10 @@ export function TrackingContent() {
       const keyMinutes = h * 60 + m;
       if (keyMinutes > maxMinutes) {
         maxMinutes = keyMinutes;
-        fallbackKey = key;
-      }
-
-      const diff = currentMinutes - keyMinutes;
-      if (diff >= 0 && diff < bestDiff) {
-        bestDiff = diff;
-        bestKey = key;
+        latestVal = value;
       }
     }
-    return bestKey ? obj[bestKey] : (fallbackKey ? obj[fallbackKey] : '');
+    return latestVal;
   }
 
   const liveVehicles = useMemo(() => {
@@ -299,12 +290,12 @@ export function TrackingContent() {
     }
     return assignedVehicles.map((v: any) => {
         const hourly = hourlyByFleet.get(v.id);
-        const liveStatus = currentHourValue(hourly?.hourly_statuses) || hourly?.status || v.status;
-        const liveLocation = currentHourValue(hourly?.hours) || v.location || '';
-        const liveComment = hourly?.remark || v.comment || '';
+        const liveStatus = currentHourValue(hourly?.hourly_statuses) || hourly?.status || (isEditable ? v.status : 'Enroute to Mine');
+        const liveLocation = currentHourValue(hourly?.hours) || (isEditable ? v.location : '') || '';
+        const liveComment = hourly?.remark || (isEditable ? v.comment : '') || '';
         return { ...v, liveStatus, liveLocation, liveComment };
       });
-  }, [hourlyTrackingRows, assignedVehicles]);
+  }, [hourlyTrackingRows, assignedVehicles, isEditable]);
 
   // Upsert hourly_tracking when a cell is changed in the hourly modal
   const updateHourlyMutation = useMutation({
@@ -434,6 +425,10 @@ export function TrackingContent() {
   });
 
   const handleInlineChange = (id: string, property: string, value: string) => {
+    if (!isEditable) {
+      alert("Historical tracking data is view-only. Switch to Today's date to edit.");
+      return;
+    }
     const vehicle = assignedVehicles?.find((v: any) => v.id === id);
     inlineUpdateMutation.mutate({ id, data: { [property]: value }, vehicle, property, value } as any);
   };
@@ -488,6 +483,10 @@ export function TrackingContent() {
   };
 
   const openUpdateModal = (vehicle: any = null) => {
+     if (!isEditable) {
+       alert("Historical tracking data is view-only. Switch to Today's date to edit.");
+       return;
+     }
      if (vehicle) {
        setSelectedVehicle(vehicle);
        setFormData({
@@ -627,11 +626,31 @@ export function TrackingContent() {
                     className="w-full bg-[#18181B] border border-white/10 rounded-xl py-2 pl-9 pr-4 text-xs text-white focus:border-white/30 outline-none"
                   />
                </div>
-               <div className="flex items-center gap-2 bg-[#18181B] border border-white/10 rounded-xl px-3 py-2 text-xs text-gray-400">
-                  <Calendar size={14} />
-                  <span>{new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                  <ChevronDown size={14} className="ml-1" />
-               </div>
+                <div className="flex items-center gap-2">
+                   {!isEditable && (
+                      <div className="flex items-center gap-2 bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 px-3 py-1.5 rounded-xl text-xs font-mono font-bold">
+                         <span>HISTORICAL VIEW-ONLY</span>
+                         <button 
+                            onClick={() => setSelectedDate(todayStr)}
+                            className="underline hover:text-yellow-200 text-[11px] cursor-pointer"
+                         >
+                            Reset to Today
+                         </button>
+                      </div>
+                   )}
+                   <div className="relative flex items-center gap-2 bg-[#18181B] border border-white/10 rounded-xl px-3 py-2 text-xs text-gray-300 hover:border-white/30 transition-colors">
+                      <Calendar size={14} className="text-gray-400" />
+                      <input
+                         type="date"
+                         value={toInputDate(selectedDate)}
+                         onChange={(e) => {
+                            const newDate = fromInputDate(e.target.value);
+                            if (newDate) setSelectedDate(newDate);
+                         }}
+                         className="bg-transparent text-gray-200 font-mono text-xs outline-none cursor-pointer"
+                      />
+                   </div>
+                </div>
             </div>
         </div>
 
@@ -716,6 +735,7 @@ export function TrackingContent() {
                                         <td className="p-2" onClick={(e) => e.stopPropagation()}>
                                            <select 
                                               value={v.liveLocation || ''}
+                                              disabled={!isEditable}
                                               onChange={(e) => {
                                                 const hourKey = `${new Date().getHours()}:00`;
                                                 updateHourlyMutation.mutate({
@@ -727,7 +747,7 @@ export function TrackingContent() {
                                                   driverName: v.driver || v.driverRecord?.full_name || ''
                                                 });
                                               }}
-                                              className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors"
+                                              className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors disabled:opacity-50"
                                           >
                                              <option value="" disabled>Select Location...</option>
                                              {v.liveLocation && !locationOptions.includes(v.liveLocation) && (
@@ -744,8 +764,9 @@ export function TrackingContent() {
                                           {isEnrouteToYard ? (
                                              <select 
                                                 value={v.expectedDate || ''}
+                                                disabled={!isEditable}
                                                 onChange={(e) => handleInlineChange(v.id, 'expectedDate', e.target.value)}
-                                                className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors font-mono"
+                                                className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors font-mono disabled:opacity-50"
                                              >
                                                 <option value="">N/A</option>
                                                 {getSimpleEtaOptions().map(opt => (
@@ -755,8 +776,9 @@ export function TrackingContent() {
                                           ) : (
                                              <select 
                                                 value={v.expectedDate || ''}
+                                                disabled={!isEditable}
                                                 onChange={(e) => handleInlineChange(v.id, 'expectedDate', e.target.value)}
-                                                className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors font-mono"
+                                                className="w-full max-w-[150px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors font-mono disabled:opacity-50"
                                              >
                                                 <option value="">N/A</option>
                                                 {getEtaOptions().map(opt => (
@@ -771,12 +793,13 @@ export function TrackingContent() {
                                           <td className="p-2" onClick={(e) => e.stopPropagation()}>
                                              <select 
                                                 value={v.offloadLocation || 'None'}
+                                                disabled={!isEditable}
                                                 onChange={(e) => {
                                                    const val = e.target.value;
                                                    handleInlineChange(v.id, 'offloadLocation', val === 'None' ? '' : val);
                                                 }}
                                                  className={cn(
-                                                    "w-full max-w-[150px] bg-[#18181B] border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors",
+                                                    "w-full max-w-[150px] bg-[#18181B] border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors disabled:opacity-50",
                                                     v.liveStatus === 'Offloaded' ? 'text-[#2DD4BF] border-[#0D9488]/30 font-bold' : 'text-gray-400'
                                                  )}
                                              >
@@ -789,48 +812,52 @@ export function TrackingContent() {
                                        )}
 
                                        {/* Comment & Action */}
-                                       <td className="p-2" onClick={(e) => e.stopPropagation()}>
-                                          {isEnrouteToYard ? (
-                                             <div className="flex items-center gap-2">
-                                                <input 
-                                                   type="text"
-                                                   defaultValue={v.liveComment || v.comment || ''}
-                                                   onBlur={(e) => {
-                                                      const val = e.target.value.trim();
-                                                      if (val) handleInlineChange(v.id, 'comment', val);
-                                                   }}
-                                                   onKeyDown={(e) => {
-                                                      if (e.key === 'Enter') {
-                                                         (e.target as HTMLInputElement).blur();
-                                                      }
-                                                   }}
-                                                   placeholder="Type comment..."
-                                                   className="flex-1 min-w-0 bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs focus:border-white/30 outline-none hover:bg-[#202024] transition-colors"
-                                                />
-                                                <button
-                                                   onClick={() => nominateFromTrackingMutation.mutate(v)}
-                                                   disabled={nominateFromTrackingMutation.isPending}
-                                                   className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-3 py-1 rounded-lg text-xs transition-colors whitespace-nowrap cursor-pointer"
-                                                >
-                                                   {nominateFromTrackingMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : 'Nominate'}
-                                                </button>
-                                             </div>
-                                          ) : (
-                                             <select 
-                                                value={v.liveComment || v.comment || ''}
-                                                onChange={(e) => handleInlineChange(v.id, 'comment', e.target.value)}
-                                                className="w-full max-w-[220px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors truncate"
-                                             >
-                                                <option value="">-- Quick Comment --</option>
-                                                {commentOptions.map(opt => (
-                                                   <option key={opt} value={opt}>{opt}</option>
-                                                ))}
-                                                {!currentCommentInOptions && v.liveComment && (
-                                                   <option key={v.liveComment} value={v.liveComment}>{v.liveComment} (Custom)</option>
-                                                )}
-                                             </select>
-                                          )}
-                                       </td>
+                                        <td className="p-2" onClick={(e) => e.stopPropagation()}>
+                                           {(isEnrouteToYard || group.originalStatus === 'Enroute to Mine') ? (
+                                              <div className="flex items-center gap-2">
+                                                 <input 
+                                                    type="text"
+                                                    defaultValue={v.liveComment || v.comment || ''}
+                                                    disabled={!isEditable}
+                                                    onBlur={(e) => {
+                                                       const val = e.target.value.trim();
+                                                       if (val && isEditable) handleInlineChange(v.id, 'comment', val);
+                                                    }}
+                                                    onKeyDown={(e) => {
+                                                       if (e.key === 'Enter') {
+                                                          (e.target as HTMLInputElement).blur();
+                                                       }
+                                                    }}
+                                                    placeholder="Type comment..."
+                                                    className="flex-1 min-w-0 bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs focus:border-white/30 outline-none hover:bg-[#202024] transition-colors disabled:opacity-50"
+                                                 />
+                                                 {isEnrouteToYard && (
+                                                    <button
+                                                       onClick={() => nominateFromTrackingMutation.mutate(v)}
+                                                       disabled={nominateFromTrackingMutation.isPending || !isEditable}
+                                                       className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-3 py-1 rounded-lg text-xs transition-colors whitespace-nowrap cursor-pointer"
+                                                    >
+                                                       {nominateFromTrackingMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : 'Nominate'}
+                                                    </button>
+                                                 )}
+                                              </div>
+                                           ) : (
+                                              <select 
+                                                 value={v.liveComment || v.comment || ''}
+                                                 disabled={!isEditable}
+                                                 onChange={(e) => handleInlineChange(v.id, 'comment', e.target.value)}
+                                                 className="w-full max-w-[220px] bg-[#18181B] text-gray-300 border border-white/10 rounded-lg px-2 py-1 text-xs cursor-pointer focus:border-white/30 outline-none hover:bg-[#202024] transition-colors truncate disabled:opacity-50"
+                                              >
+                                                 <option value="">-- Quick Comment --</option>
+                                                 {commentOptions.map(opt => (
+                                                    <option key={opt} value={opt}>{opt}</option>
+                                                 ))}
+                                                 {!currentCommentInOptions && v.liveComment && (
+                                                    <option key={v.liveComment} value={v.liveComment}>{v.liveComment} (Custom)</option>
+                                                 )}
+                                              </select>
+                                           )}
+                                        </td>
                                    </tr>
                                 );
                              })}
@@ -844,15 +871,38 @@ export function TrackingContent() {
         </div>
 
         {/* Right Sidebar (Recent Movements + Matrix) */}
-        <div className="w-full md:w-[320px] lg:w-[380px] border-l border-white/5 bg-[#121215] flex flex-col shrink-0">
-           {/* Recent Movements Section */}
-           <div className="p-5 border-b border-white/5 flex items-center justify-between shrink-0">
-              <h3 className="font-medium text-sm text-white">Recent Movements</h3>
-              <div className="flex items-center gap-2">
-                 <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                 <span className="text-[10px] text-gray-500 uppercase font-mono tracking-widest">Live Updates</span>
-              </div>
-           </div>
+        {!isSidebarOpen ? (
+          <div className="border-l border-white/5 bg-[#121215] flex flex-col items-center py-4 px-2 shrink-0">
+            <button
+              onClick={() => setIsSidebarOpen(true)}
+              title="Show Recent Movements"
+              className="p-2 hover:bg-white/10 rounded-xl text-gray-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <PanelRightOpen size={18} />
+            </button>
+            <div className="mt-6 text-[10px] uppercase font-mono tracking-widest text-gray-500 font-bold [writing-mode:vertical-rl]">
+              Recent Movements
+            </div>
+          </div>
+        ) : (
+          <div className="w-full md:w-[320px] lg:w-[380px] border-l border-white/5 bg-[#121215] flex flex-col shrink-0">
+            {/* Recent Movements Section */}
+            <div className="p-5 border-b border-white/5 flex items-center justify-between shrink-0">
+               <h3 className="font-medium text-sm text-white">Recent Movements</h3>
+               <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1.5">
+                     <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                     <span className="text-[10px] text-gray-500 uppercase font-mono tracking-widest">Live</span>
+                  </div>
+                  <button
+                     onClick={() => setIsSidebarOpen(false)}
+                     title="Hide Recent Movements"
+                     className="text-gray-400 hover:text-white p-1.5 rounded-lg hover:bg-white/5 transition-colors cursor-pointer"
+                  >
+                     <PanelRightClose size={16} />
+                  </button>
+               </div>
+            </div>
            
            <div className="flex-1 overflow-y-auto p-5 space-y-4">
               {loadingLogs ? (
@@ -921,9 +971,10 @@ export function TrackingContent() {
                        </div>
                     </div>
                  </div>
-              </div>
-           </div>
-        </div>
+               </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Quick Update Modal */}
