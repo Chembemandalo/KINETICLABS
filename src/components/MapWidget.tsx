@@ -9,6 +9,7 @@ function cn(...inputs: (string | undefined | null | false)[]) {
 const statusStyles: Record<string, { color: string; icon: any }> = {
   "Enroute to Yard": { color: "bg-blue-500/20 text-blue-300 border-blue-500/30", icon: MapPin },
   "Enroute to Mine": { color: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30", icon: MapPin },
+  "Loaded": { color: "bg-teal-500/20 text-teal-300 border-teal-500/30", icon: Truck },
   "Offloaded": { color: "bg-teal-500/20 text-teal-300 border-teal-500/30", icon: Truck },
   "In the Yard": { color: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30", icon: MapPin },
   "Breakdown": { color: "bg-red-500/20 text-red-300 border-red-500/30", icon: AlertTriangle },

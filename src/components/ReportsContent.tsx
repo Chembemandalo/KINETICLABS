@@ -1449,7 +1449,7 @@ function HourlyReport({ data, isLoading }: { data: any, isLoading: boolean }) {
                   const statusVal = row.hourlyStatuses?.[h] || row.status || '';
                   const statusColor = statusVal === "Enroute to Yard" ? "text-blue-600 font-bold"
                     : statusVal === "Enroute to Mine" ? "text-green-600 font-bold"
-                    : statusVal === "Offloaded" ? "text-teal-600 font-bold"
+                    : statusVal === "Loaded" || statusVal === "Offloaded" ? "text-teal-600 font-bold"
                     : statusVal === "In the Yard" ? "text-indigo-600 font-bold"
                     : statusVal === "Breakdown" ? "text-red-600 font-bold"
                     : statusVal === "Workshop" ? "text-yellow-600 font-bold"

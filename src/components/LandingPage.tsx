@@ -4,6 +4,28 @@ import { Truck, Shield, BarChart3, Clock, ArrowRight, CheckCircle2, Radio, Activ
 import { motion, AnimatePresence } from 'motion/react';
 import heroBg from '../assets/hero-bg.jpg';
 
+import { TestimonialSection } from './TestimonialSection';
+import { PricingSection } from './PricingSection';
+import { TestimonialCarousel } from './TestimonialCarousel';
+import { ProjectsSection } from './ProjectsSection';
+import { PartnerSection } from './PartnerSection';
+import { Footer } from './Footer';
+import { CopyrightBar } from './CopyrightBar';
+import { BottomNav } from './BottomNav';
+
+const marqueeImages = [
+  "https://motionsites.ai/assets/hero-space-voyage-preview-eECLH3Yc.gif",
+  "https://motionsites.ai/assets/hero-portfolio-cosmic-preview-BpvWJ3Nc.gif",
+  "https://motionsites.ai/assets/hero-velorah-preview-CJNTtbpd.gif",
+  "https://motionsites.ai/assets/hero-asme-preview-B_nGDnTP.gif",
+  "https://motionsites.ai/assets/hero-transform-data-preview-Cx5OU29N.gif",
+  "https://motionsites.ai/assets/hero-aethera-preview-DknSlcTa.gif",
+  "https://motionsites.ai/assets/hero-orbit-web3-preview-BXt4OttD.gif",
+  "https://motionsites.ai/assets/hero-nexora-preview-cx5HmUgo.gif"
+];
+
+const marqueeList = [...marqueeImages, ...marqueeImages];
+
 export function LandingPage() {
   const [speed, setSpeed] = useState(72);
   const [autoOptimize, setAutoOptimize] = useState(true);
@@ -19,17 +41,18 @@ export function LandingPage() {
   const timeSaved = Math.round((speed - 60) * 0.4);
 
   return (
-    <div className="min-h-screen bg-bg-base text-text-base font-sans selection:bg-status-intransit/30 overflow-x-hidden">
-      {/* Hero Section Container */}
-      <section className="pt-4 pb-8 px-2 sm:px-4 lg:px-6 relative overflow-hidden">
+    <div className="min-h-screen bg-white text-[#051A24] font-sans selection:bg-[#051A24]/10 overflow-x-hidden relative pb-24">
+      
+      {/* 1. HERO SECTION (Original Viewport / Cockpit Layout Restored) */}
+      <section className="pt-4 pb-8 px-2 sm:px-4 lg:px-6 relative overflow-hidden bg-white">
         {/* Glow ambient lights */}
         <div className="absolute top-20 left-1/4 w-[400px] h-[400px] bg-emerald-500/5 blur-[120px] rounded-full pointer-events-none -z-10 animate-pulse" style={{ animationDuration: '8s' }} />
         <div className="absolute bottom-10 right-1/4 w-[400px] h-[400px] bg-[#f05252]/5 blur-[120px] rounded-full pointer-events-none -z-10 animate-pulse" style={{ animationDuration: '10s' }} />
 
-        {/* Viewport Frame (Cockpit Mockup Container) - Increased container size to fill white space */}
+        {/* Viewport Frame (Cockpit Mockup Container) */}
         <div className="w-full max-w-[1650px] mx-auto rounded-[32px] border border-white/10 overflow-hidden relative shadow-2xl bg-zinc-950">
           
-          {/* Viewport Background Image with Overlays - Scaled by 15% (increased by another 10%) */}
+          {/* Viewport Background Image with Overlays */}
           <div 
             className="absolute inset-0 bg-cover bg-[position:65%_center] z-0 opacity-90 scale-[1.15] origin-[70%_center] transition-all duration-700"
             style={{ backgroundImage: `url(${heroBg})` }}
@@ -63,17 +86,17 @@ export function LandingPage() {
               <span className="font-extrabold text-sm sm:text-base tracking-tight text-white font-sans whitespace-nowrap">Kinetic Labs</span>
             </Link>
 
-            {/* Right actions matching layout buttons: White and Red */}
+            {/* Right actions matching layout buttons */}
             <div className="flex items-center gap-2.5">
               <Link to="/login" className="px-4 py-1.5 rounded-full bg-white text-[11px] font-bold text-black hover:bg-zinc-200 transition-all shadow-sm">
                 Login
               </Link>
-              <button 
-                onClick={() => document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' })}
+              <Link
+                to="/register"
                 className="px-4 py-1.5 rounded-full bg-[#f05252] text-[11px] font-bold text-white hover:bg-[#de3d3d] transition-all shadow-sm shadow-[#f05252]/10"
               >
                 Request Demo
-              </button>
+              </Link>
             </div>
           </div>
 
@@ -92,7 +115,7 @@ export function LandingPage() {
                   transition={{ duration: 0.5 }}
                   className="self-start inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 text-[10px] font-bold uppercase tracking-widest border border-emerald-500/20 mb-5 font-mono"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   Intelligence & Control Layer
                 </motion.div>
 
@@ -114,8 +137,7 @@ export function LandingPage() {
                   transition={{ duration: 0.5, delay: 0.2 }}
                   className="text-sm sm:text-base text-white/80 max-w-lg mb-8 leading-relaxed"
                 >
-                  Kinetic Labs provides real-time visibility, human-verified tracking, and departmental RBAC 
-                  designed to scale with your fleet's complexity.
+                  Kinetic Labs provides real-time visibility, human-verified tracking, and departmental RBAC designed to scale with your fleet's complexity.
                 </motion.p>
 
                 {/* Single CTA Button - Pill shaped, solid white */}
@@ -126,7 +148,7 @@ export function LandingPage() {
                   className="flex items-center"
                 >
                   <Link 
-                    to="/login" 
+                    to="/register"
                     className="px-6 py-3 bg-white text-black font-bold text-xs uppercase tracking-wider rounded-full flex items-center justify-center gap-2 hover:bg-zinc-200 transition-all shadow-xl shadow-white/5 group"
                   >
                     Access Dashboard <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform" />
@@ -134,12 +156,11 @@ export function LandingPage() {
                 </motion.div>
               </div>
 
-              {/* Right Column: Empty to show the sunset truck background */}
+              {/* Right Column: Empty */}
               <div className="hidden lg:block lg:col-span-5" />
-
             </div>
 
-            {/* Bottom HUD Bar (Spans full width, contains metrics on left and controls on right) */}
+            {/* Bottom HUD Bar */}
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 pt-8 mt-12 border-t border-white/10">
               
               {/* Bottom Left: Metrics (3 columns) */}
@@ -224,105 +245,56 @@ export function LandingPage() {
                     </span>
                   </div>
                 </div>
-
               </motion.div>
-
-            </div>
-
-          </div>
-
-        </div>
-      </section>
-
-      {/* Features Section */}
-      <section id="features" className="py-24 px-6 border-t border-border-subtle">
-        <div className="max-w-7xl mx-auto">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-12">
-            <div className="p-8 rounded-3xl bg-bg-surface border border-border-subtle hover:border-emerald-500/30 transition-all group">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 flex items-center justify-center mb-6 text-emerald-400">
-                <Truck size={24} />
-              </div>
-              <h3 className="text-xl font-bold text-white mb-4">Active Human Verification</h3>
-              <p className="text-text-muted leading-relaxed">
-                Eliminate tracker complacency. Our platform requires active checkpoint validation ensuring high data integrity.
-              </p>
-            </div>
-            <div className="p-8 rounded-3xl bg-bg-surface border border-border-subtle hover:border-blue-500/30 transition-all group">
-              <div className="w-12 h-12 rounded-2xl bg-blue-500/10 flex items-center justify-center mb-6 text-blue-400">
-                <Shield size={24} />
-              </div>
-              <h3 className="text-xl font-bold text-white mb-4">Strict Role-Based Access</h3>
-              <p className="text-text-muted leading-relaxed">
-                Dedicated interfaces for HR, Dispatch, Trackers, and Workshop with isolated permission layers.
-              </p>
-            </div>
-            <div className="p-8 rounded-3xl bg-bg-surface border border-border-subtle hover:border-amber-500/30 transition-all group">
-              <div className="w-12 h-12 rounded-2xl bg-amber-500/10 flex items-center justify-center mb-6 text-amber-400">
-                <BarChart3 size={24} />
-              </div>
-              <h3 className="text-xl font-bold text-white mb-4">Real-Time Telemetry</h3>
-              <p className="text-text-muted leading-relaxed">
-                Instant visibility into fuel, speed, and health metrics synced via dedicated Postgres & Redis clusters.
-              </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* About Section */}
-      <section id="about" className="py-24 px-6 bg-bg-surface border-y border-border-subtle relative overflow-hidden">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center gap-16">
-          <div className="flex-1">
-            <h2 className="text-3xl md:text-5xl font-bold text-white mb-8 tracking-tight">The Vision Behind <br />Kinetic Labs</h2>
-            <p className="text-lg text-text-muted mb-8 leading-relaxed">
-              Founded in 2024 by Daniel Chembe Mandalo, Kinetic Labs stems from the need to unify fragmented logistics data. 
-              We believe that true efficiency doesn't come from automation alone, but from empowering human operators 
-              with better tools.
-            </p>
-            <ul className="space-y-4">
-              {[
-                "Real-time visibility for 500+ concurrent users",
-                "Advanced Postgres connection pooling via PgBouncer",
-                "Reduced data inconsistency by 94%",
-                "Zero-friction departmental handovers"
-              ].map((item, i) => (
-                <li key={i} className="flex items-center gap-3 text-text-bright">
-                  <CheckCircle2 size={20} className="text-emerald-500" />
-                  <span className="text-sm font-medium">{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="flex-1 w-full flex items-center justify-center">
-            <div className="p-12 bg-bg-base border border-border-subtle rounded-[40px] shadow-2xl relative">
-               <div className="absolute -top-4 -right-4 w-24 h-24 bg-emerald-500/20 blur-2xl rounded-full" />
-               <div className="text-center">
-                  <Clock size={48} className="mx-auto mb-6 text-text-muted opacity-50" />
-                  <div className="text-4xl font-bold text-white mb-2 tracking-tighter">42ms</div>
-                  <div className="text-xs text-text-muted uppercase tracking-widest font-mono">Avg. Telemetry Latency</div>
-               </div>
+      {/* 2. INFINITE MARQUEE */}
+      <section className="w-full overflow-hidden mt-16 md:mt-20 mb-16 select-none bg-white">
+        <div className="flex w-[200%] animate-marquee">
+          {marqueeList.map((src, index) => (
+            <div 
+              key={index}
+              className="w-[200px] md:w-[350px] lg:w-[450px] shrink-0 mx-3 rounded-2xl overflow-hidden shadow-lg aspect-[3/4] md:aspect-[16/10] bg-neutral-100"
+            >
+              <img 
+                src={src} 
+                alt={`Studio visual ${index}`} 
+                className="w-full h-full object-cover select-none pointer-events-none"
+                loading="lazy"
+              />
             </div>
-          </div>
+          ))}
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="py-12 px-6 text-center">
-        <div className="max-w-7xl mx-auto border-t border-border-subtle pt-12">
-          <div className="flex items-center justify-center gap-2.5 mb-6">
-            <svg width="22" height="15" viewBox="0 0 28 18" fill="none" className="text-white">
-              <path d="M1 4h5M0 9h6M1 14h4" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-              <path d="M8 3h11a1 1 0 0 1 1 1v9h2v-3l3-1 2 2v2.5H28v1H24a2 2 0 0 1-4 0H12a2 2 0 0 1-4 0H8V3z" fill="currentColor" />
-              <circle cx="10" cy="14" r="1.5" fill="currentColor" />
-              <circle cx="22" cy="14" r="1.5" fill="currentColor" />
-            </svg>
-            <span className="font-bold text-lg text-white tracking-tight">Kinetic Labs</span>
-          </div>
-          <p className="text-sm text-text-muted">
-            © 2026 Kinetic Labs Technology Innovation. Lusaka, Zambia.
-          </p>
-        </div>
-      </footer>
+      {/* 3. TESTIMONIAL QUOTE SECTION */}
+      <TestimonialSection />
+
+      {/* 4. PRICING SECTION */}
+      <PricingSection />
+
+      {/* 5. TESTIMONIAL CAROUSEL */}
+      <TestimonialCarousel />
+
+      {/* 6. PROJECTS SECTION */}
+      <ProjectsSection />
+
+      {/* 7. PARTNER SECTION */}
+      <PartnerSection />
+
+      {/* 8. FOOTER */}
+      <Footer />
+
+      {/* 9. COPYRIGHT BAR */}
+      <CopyrightBar />
+
+      {/* 10. FIXED BOTTOM NAV */}
+      <BottomNav />
     </div>
   );
 }
+
+export default LandingPage;

@@ -10,6 +10,60 @@ function cn(...inputs: (string | undefined | null | false)[]) {
   return twMerge(clsx(inputs));
 }
 
+// Dropdown Options
+const loadingPointOptions = [
+  "Boffar",
+  "Tainyu Quarry, Chilanga",
+  "Sinoma",
+  "Block Tech",
+  "MMI",
+  "Yard"
+];
+
+const destinationOptions = [
+  "Globalcore Energy",
+  "Ziquan Energy",
+  "Boffar",
+  "Tainyu Quarry, Chilanga",
+  "Sinoma",
+  "Block Tech",
+  "MMI",
+  "Yard"
+];
+
+const districtOptions = [
+  "Maamba",
+  "Chilanga",
+  "Lusaka",
+  "Kafue",
+  "Mazabuka",
+  "Choma",
+  "Pemba",
+  "Monze"
+];
+
+const locationOptions = [
+  "Kayuni",
+  "Yard",
+  "Kafue Junction",
+  "Lusaka Bypass",
+  "Mazabuka Junction",
+  "Chikankanta",
+  "Maamba Mine",
+  "Urea Plant",
+  "Marcopolo",
+  "Mazabuka Hub",
+  "Central Workshop",
+  "Chikwe",
+  "Mwemba",
+  "Pemba",
+  "Choma",
+  "Chilanga",
+  "ZAF",
+  "Bakoka",
+  "Standby"
+];
+
 export function NominationContent() {
   const queryClient = useQueryClient();
   const authUser = getAuthUser();
@@ -31,7 +85,7 @@ export function NominationContent() {
     enabled: !!authUser?.id
   });
 
-  // Check visibility access: admin, Operations or Dispatch departments
+  // Check visibility access
   const hasAccess = role === 'admin' ||
                     profile?.system_role === 'ADMIN' ||
                     profile?.department === 'Operations' ||
@@ -54,10 +108,9 @@ export function NominationContent() {
   // Mutations
   const updateNominationMutation = useMutation({
     mutationFn: async ({ id, field, value }: { id: string; field: string; value: string }) => {
-      const dbField = field === 'loadingPoint' ? 'loading_point' : field;
       const { error } = await supabase
         .from('nominations')
-        .update({ [dbField]: value })
+        .update({ [field]: value })
         .eq('id', id);
       if (error) throw error;
       return { success: true };
@@ -134,11 +187,7 @@ export function NominationContent() {
   });
 
   const handleCellBlur = (id: string, field: string) => {
-    if (editValue.trim() !== '') {
-      updateNominationMutation.mutate({ id, field, value: editValue.trim() });
-    } else {
-      setEditingCell(null);
-    }
+    updateNominationMutation.mutate({ id, field, value: editValue });
   };
 
   const handleCellKeyDown = (e: React.KeyboardEvent, id: string, field: string) => {
@@ -176,7 +225,8 @@ export function NominationContent() {
       (nom.driver_name && nom.driver_name.toLowerCase().includes(q)) ||
       (nom.loading_point && nom.loading_point.toLowerCase().includes(q)) ||
       (nom.destination && nom.destination.toLowerCase().includes(q)) ||
-      (nom.cargo && nom.cargo.toLowerCase().includes(q));
+      (nom.cargo && nom.cargo.toLowerCase().includes(q)) ||
+      (nom.customer && nom.customer.toLowerCase().includes(q));
   });
 
   // Group by Loading Point
@@ -190,6 +240,14 @@ export function NominationContent() {
   });
 
   const activeDate = new Date().toLocaleDateString('en-US');
+
+  // Excel mapping columns fields list to get alphabet indexes (fx bar helper)
+  const excelFields = [
+    'sn', 'date', 'vehicle_id', 'driver_name', 'horse_no', 'trailer_no',
+    'nrc_no', 'contact', 'cargo', 'tonnage', 'customer', 'loading_point',
+    'destination', 'district', 'location', 'mileage', 'so_date',
+    'sales_order_1', 'fuel_ltrs_1', 'cash_1', 'sales_order_2', 'fuel_ltrs_2', 'cash_2', 'operations'
+  ];
 
   return (
     <main className="flex-1 flex flex-col h-full bg-bg-base text-text-base overflow-hidden font-sans">
@@ -227,7 +285,7 @@ export function NominationContent() {
 
       {/* Spreadsheet grid container */}
       <div className="flex-1 overflow-auto p-6 flex flex-col min-h-0 bg-bg-base/40">
-        <div className="w-full max-w-[1400px] mx-auto bg-white text-black shadow-2xl rounded-lg overflow-hidden border border-gray-300 flex flex-col min-h-0">
+        <div className="w-full bg-white text-black shadow-2xl rounded-lg overflow-hidden border border-gray-300 flex flex-col min-h-0">
           
           {/* Excel Menu Bar */}
           <div className="px-4 py-2 bg-[#f3f3f3] border-b border-gray-300 flex items-center justify-between select-none text-[11px] font-mono text-gray-600 shrink-0">
@@ -246,7 +304,7 @@ export function NominationContent() {
           {/* Excel Formula Bar */}
           <div className="px-4 py-1.5 bg-white border-b border-gray-200 flex items-center gap-2 select-none text-[11px] font-mono shrink-0">
             <div className="bg-gray-100 border border-gray-300 px-2 py-0.5 font-bold text-gray-600 min-w-[35px] text-center">
-              {editingCell ? `${String.fromCharCode(65 + ['sn', 'fleet', 'driver', 'horse', 'trailer', 'contact', 'loadingPoint', 'destination', 'cargo'].indexOf(editingCell.field))}${nominations?.findIndex((x: any) => x.id === editingCell.id) + 3}` : 'A1'}
+              {editingCell ? `${String.fromCharCode(65 + excelFields.indexOf(editingCell.field))}${nominations?.findIndex((x: any) => x.id === editingCell.id) + 3}` : 'A1'}
             </div>
             <div className="text-gray-400">fx</div>
             <div className="flex-1 px-2 py-0.5 border border-gray-200 bg-gray-50 text-gray-700 min-h-[18px]">
@@ -256,7 +314,7 @@ export function NominationContent() {
 
           {/* Scrollable grid area */}
           <div className="flex-1 overflow-auto bg-gray-100">
-            <table className="w-full border-collapse border border-gray-300 text-[11px] font-sans table-fixed">
+            <table className="min-w-max border-collapse border border-gray-300 text-[11px] font-sans table-fixed" style={{ width: '2280px' }}>
               
               {/* Column Letter coordinates */}
               <thead className="bg-[#f3f3f3] select-none sticky top-0 z-20">
@@ -264,18 +322,32 @@ export function NominationContent() {
                   <th className="border border-gray-300 w-[40px] text-center text-gray-500 font-bold"></th>
                   <th className="border border-gray-300 w-[50px] text-center text-gray-500 font-bold">A</th>
                   <th className="border border-gray-300 w-[90px] text-center text-gray-500 font-bold">B</th>
-                  <th className="border border-gray-300 w-[180px] text-center text-gray-500 font-bold">C</th>
-                  <th className="border border-gray-300 w-[110px] text-center text-gray-500 font-bold">D</th>
-                  <th className="border border-gray-300 w-[110px] text-center text-gray-500 font-bold">E</th>
-                  <th className="border border-gray-300 w-[110px] text-center text-gray-500 font-bold">F</th>
-                  <th className="border border-gray-300 w-[110px] text-center text-gray-500 font-bold">G</th>
-                  <th className="border border-gray-300 w-[150px] text-center text-gray-500 font-bold">H</th>
-                  <th className="border border-gray-300 w-[180px] text-center text-gray-500 font-bold">I</th>
-                  <th className="border border-gray-300 w-[130px] text-center text-gray-500 font-bold">J</th>
+                  <th className="border border-gray-300 w-[60px] text-center text-gray-500 font-bold">C</th>
+                  <th className="border border-gray-300 w-[150px] text-center text-gray-500 font-bold">D</th>
+                  <th className="border border-gray-300 w-[100px] text-center text-gray-500 font-bold">E</th>
+                  <th className="border border-gray-300 w-[100px] text-center text-gray-500 font-bold">F</th>
+                  <th className="border border-gray-300 w-[100px] text-center text-gray-500 font-bold">G</th>
+                  <th className="border border-gray-300 w-[100px] text-center text-gray-500 font-bold">H</th>
+                  <th className="border border-gray-300 w-[120px] text-center text-gray-500 font-bold">I</th>
+                  <th className="border border-gray-300 w-[80px] text-center text-gray-500 font-bold">J</th>
+                  <th className="border border-gray-300 w-[100px] text-center text-gray-500 font-bold">K</th>
+                  <th className="border border-gray-300 w-[130px] text-center text-gray-500 font-bold">L</th>
+                  <th className="border border-gray-300 w-[150px] text-center text-gray-500 font-bold">M</th>
+                  <th className="border border-gray-300 w-[100px] text-center text-gray-500 font-bold">N</th>
+                  <th className="border border-gray-300 w-[100px] text-center text-gray-500 font-bold">O</th>
+                  <th className="border border-gray-300 w-[80px] text-center text-gray-500 font-bold">P</th>
+                  <th className="border border-gray-300 w-[90px] text-center text-gray-500 font-bold">Q</th>
+                  <th className="border border-gray-300 w-[100px] text-center text-gray-500 font-bold">R</th>
+                  <th className="border border-gray-300 w-[80px] text-center text-gray-500 font-bold">S</th>
+                  <th className="border border-gray-300 w-[80px] text-center text-gray-500 font-bold">T</th>
+                  <th className="border border-gray-300 w-[100px] text-center text-gray-500 font-bold">U</th>
+                  <th className="border border-gray-300 w-[80px] text-center text-gray-500 font-bold">V</th>
+                  <th className="border border-gray-300 w-[80px] text-center text-gray-500 font-bold">W</th>
+                  <th className="border border-gray-300 w-[120px] text-center text-gray-500 font-bold">X</th>
                 </tr>
                 <tr className="h-6 bg-white text-black font-bold">
                   <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-bold font-mono">1</td>
-                  <td colSpan={10} className="border border-gray-300 px-4 text-left font-serif text-xs tracking-wide uppercase font-black bg-gray-50 text-gray-800">
+                  <td colSpan={24} className="border border-gray-300 px-4 text-left font-serif text-xs tracking-wide uppercase font-black bg-gray-50 text-gray-800">
                     NOMINATED TRUCK DISPATCH MATRIX & TIMELINE — GENERATED DATE: {activeDate}
                   </td>
                 </tr>
@@ -285,14 +357,14 @@ export function NominationContent() {
                 {loadingNoms ? (
                   <tr>
                     <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">2</td>
-                    <td colSpan={10} className="border border-gray-300 p-8 text-center text-gray-500">
+                    <td colSpan={24} className="border border-gray-300 p-8 text-center text-gray-500">
                       <Loader2 className="animate-spin inline mr-2" /> Querying active nominations from database...
                     </td>
                   </tr>
                 ) : Object.keys(grouped).length === 0 ? (
                   <tr>
                     <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">2</td>
-                    <td colSpan={10} className="border border-gray-300 p-12 text-center text-gray-500 italic font-mono uppercase bg-white">
+                    <td colSpan={24} className="border border-gray-300 p-12 text-center text-gray-500 italic font-mono uppercase bg-white">
                       No active truck nominations pending dispatch assignment.
                     </td>
                   </tr>
@@ -305,7 +377,7 @@ export function NominationContent() {
                         {/* Section Group Header */}
                         <tr className="h-7 bg-[#d9d9d9] text-gray-800 font-black">
                           <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">{sectionHeaderRow}</td>
-                          <td colSpan={10} className="border border-gray-300 px-3 text-left uppercase tracking-wider font-extrabold text-[11px] bg-gray-200">
+                          <td colSpan={24} className="border border-gray-300 px-3 text-left uppercase tracking-wider font-extrabold text-[11px] bg-gray-200">
                             {loadingPoint} LOADING DISPATCH POINT
                           </td>
                         </tr>
@@ -314,20 +386,99 @@ export function NominationContent() {
                         <tr className="h-6 bg-[#5f7a5f] text-white font-extrabold uppercase text-[10px] text-center">
                           <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">{globalRowIdx++}</td>
                           <td className="border border-gray-300">S/N</td>
-                          <td className="border border-gray-300">FLEET NO</td>
-                          <td className="border border-gray-300 text-left px-2">DRIVER NAME</td>
-                          <td className="border border-gray-300">HORSE NO</td>
-                          <td className="border border-gray-300">TRAILER NO</td>
-                          <td className="border border-gray-300">CONTACT</td>
-                          <td className="border border-gray-300">LOADING POINT</td>
-                          <td className="border border-gray-300 text-left px-2">DESTINATION</td>
-                          <td className="border border-gray-300 text-left px-2">CARGO</td>
+                          <td className="border border-gray-300">Date</td>
+                          <td className="border border-gray-300">H No.</td>
+                          <td className="border border-gray-300 text-left px-2">Driver Name</td>
+                          <td className="border border-gray-300">Horse No.</td>
+                          <td className="border border-gray-300">Trailer No.</td>
+                          <td className="border border-gray-300">NRC No.</td>
+                          <td className="border border-gray-300">Phone No.</td>
+                          <td className="border border-gray-300 text-left px-2">Product Name</td>
+                          <td className="border border-gray-300">TONNAGE</td>
+                          <td className="border border-gray-300">Customer</td>
+                          <td className="border border-gray-300">Loading Point</td>
+                          <td className="border border-gray-300 text-left px-2">Off-loding Point</td>
+                          <td className="border border-gray-300">District</td>
+                          <td className="border border-gray-300">Location</td>
+                          <td className="border border-gray-300">Mileage</td>
+                          <td className="border border-gray-300">SO Date</td>
+                          <td className="border border-gray-300">Sales order 1</td>
+                          <td className="border border-gray-300">Fuel (Ltrs) 1</td>
+                          <td className="border border-gray-300">Cash 1</td>
+                          <td className="border border-gray-300">Sales order 2</td>
+                          <td className="border border-gray-300">Fuel (Ltrs) 2</td>
+                          <td className="border border-gray-300">Cash 2</td>
                           <td className="border border-gray-300 bg-[#4e634e]">OPERATIONS</td>
                         </tr>
 
                         {/* List Items */}
                         {list.map((nom: any, listIdx: number) => {
                           const itemRow = globalRowIdx++;
+                          
+                          // Helper function to render a standard text-editable cell
+                          const renderTextCell = (field: string, val: string, textAlignment: 'center' | 'left' = 'center', textColorClass: string = 'text-gray-800') => {
+                            const isEditing = editingCell?.id === nom.id && editingCell?.field === field;
+                            return (
+                              <td 
+                                onClick={() => startEditCell(nom.id, field, val)}
+                                className={cn(
+                                  "border border-gray-300 p-0 text-xs truncate cursor-pointer hover:bg-yellow-50 bg-white font-medium",
+                                  textAlignment === 'center' ? 'text-center' : 'text-left px-2',
+                                  textColorClass
+                                )}
+                              >
+                                {isEditing ? (
+                                  <input
+                                    autoFocus
+                                    value={editValue}
+                                    onChange={e => setEditValue(e.target.value)}
+                                    onBlur={() => handleCellBlur(nom.id, field)}
+                                    onKeyDown={e => handleCellKeyDown(e, nom.id, field)}
+                                    className="w-full h-full border-none bg-yellow-100 outline-none uppercase font-bold text-[11px] py-1.5 px-1"
+                                  />
+                                ) : (
+                                  val || '—'
+                                )}
+                              </td>
+                            );
+                          };
+
+                          // Helper function to render a location select-dropdown cell
+                          const renderSelectCell = (field: string, val: string, optionsList: string[], textAlignment: 'center' | 'left' = 'center', textColorClass: string = 'text-gray-800') => {
+                            const isEditing = editingCell?.id === nom.id && editingCell?.field === field;
+                            return (
+                              <td 
+                                onClick={() => startEditCell(nom.id, field, val)}
+                                className={cn(
+                                  "border border-gray-300 p-0 text-xs truncate cursor-pointer hover:bg-yellow-50 bg-white font-bold",
+                                  textAlignment === 'center' ? 'text-center' : 'text-left px-2',
+                                  textColorClass
+                                )}
+                              >
+                                {isEditing ? (
+                                  <select
+                                    autoFocus
+                                    value={editValue}
+                                    onChange={e => {
+                                      const newVal = e.target.value;
+                                      setEditValue(newVal);
+                                      updateNominationMutation.mutate({ id: nom.id, field, value: newVal });
+                                    }}
+                                    onBlur={() => setEditingCell(null)}
+                                    className="w-full h-full border-none bg-yellow-100 outline-none uppercase font-bold text-[11px] py-1 cursor-pointer"
+                                  >
+                                    <option value="">— Select —</option>
+                                    {optionsList.map(opt => (
+                                      <option key={opt} value={opt}>{opt}</option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  val || '—'
+                                )}
+                              </td>
+                            );
+                          };
+
                           return (
                             <tr key={nom.id} className="h-8 bg-white hover:bg-emerald-50/20 text-gray-800 transition-colors">
                               {/* Row Index coordinate */}
@@ -336,83 +487,75 @@ export function NominationContent() {
                               {/* A: S/N */}
                               <td className="border border-gray-300 text-center font-mono text-gray-500">{listIdx + 1}</td>
                               
-                              {/* B: FLEET NO */}
+                              {/* B: Date */}
+                              {renderTextCell('date', nom.date)}
+
+                              {/* C: H No. */}
                               <td className="border border-gray-300 text-center font-black text-gray-900 font-mono bg-amber-500/5">
                                 H{nom.vehicle_id.replace('H', '')}
                               </td>
                               
-                              {/* C: DRIVER NAME */}
-                              <td className="border border-gray-300 px-2 text-left uppercase font-bold text-emerald-900 truncate">
-                                {nom.driver_name}
-                              </td>
+                              {/* D: DRIVER NAME */}
+                              {renderTextCell('driver_name', nom.driver_name, 'left', 'text-emerald-900 uppercase font-bold')}
                               
-                              {/* D: HORSE NO */}
-                              <td className="border border-gray-300 text-center font-mono uppercase truncate">{nom.horse_no}</td>
+                              {/* E: HORSE NO */}
+                              {renderTextCell('horse_no', nom.horse_no, 'center', 'font-mono')}
                               
-                              {/* E: TRAILER NO */}
-                              <td className="border border-gray-300 text-center font-mono uppercase truncate">{nom.trailer_no}</td>
+                              {/* F: TRAILER NO */}
+                              {renderTextCell('trailer_no', nom.trailer_no, 'center', 'font-mono')}
+
+                              {/* G: NRC No. */}
+                              {renderTextCell('nrc_no', nom.nrc_no, 'center', 'font-mono')}
                               
-                              {/* F: CONTACT */}
-                              <td className="border border-gray-300 text-center font-mono truncate">{nom.contact}</td>
+                              {/* H: Phone No. */}
+                              {renderTextCell('contact', nom.contact, 'center', 'font-mono')}
                               
-                              {/* G: LOADING POINT (Editable inline) */}
-                              <td 
-                                onClick={() => startEditCell(nom.id, 'loadingPoint', nom.loading_point)}
-                                className="border border-gray-300 text-center font-bold uppercase truncate cursor-pointer hover:bg-yellow-50 bg-gray-50/30"
-                              >
-                                {editingCell?.id === nom.id && editingCell?.field === 'loadingPoint' ? (
-                                  <input
-                                    autoFocus
-                                    value={editValue}
-                                    onChange={e => setEditValue(e.target.value)}
-                                    onBlur={() => handleCellBlur(nom.id, 'loadingPoint')}
-                                    onKeyDown={e => handleCellKeyDown(e, nom.id, 'loadingPoint')}
-                                    className="w-full h-full border-none bg-yellow-100 text-center outline-none uppercase font-bold px-1"
-                                  />
-                                ) : (
-                                  nom.loading_point || '—'
-                                )}
-                              </td>
+                              {/* I: Product Name */}
+                              {renderTextCell('cargo', nom.cargo, 'left', 'text-gray-700 font-medium')}
+
+                              {/* J: TONNAGE */}
+                              {renderTextCell('tonnage', nom.tonnage)}
+
+                              {/* K: Customer */}
+                              {renderTextCell('customer', nom.customer)}
+
+                              {/* L: Loading Point (Dropdown) */}
+                              {renderSelectCell('loading_point', nom.loading_point, loadingPointOptions, 'center', 'text-teal-700')}
+
+                              {/* M: Off-loding Point (Dropdown) */}
+                              {renderSelectCell('destination', nom.destination, destinationOptions, 'left', 'text-blue-900')}
+
+                              {/* N: District (Dropdown) */}
+                              {renderSelectCell('district', nom.district, districtOptions)}
+
+                              {/* O: Location (Dropdown) */}
+                              {renderSelectCell('location', nom.location, locationOptions)}
+
+                              {/* P: Mileage */}
+                              {renderTextCell('mileage', nom.mileage, 'center', 'font-mono')}
+
+                              {/* Q: SO Date */}
+                              {renderTextCell('so_date', nom.so_date)}
+
+                              {/* R: Sales order 1 */}
+                              {renderTextCell('sales_order_1', nom.sales_order_1)}
+
+                              {/* S: Fuel (Ltrs) 1 */}
+                              {renderTextCell('fuel_ltrs_1', nom.fuel_ltrs_1, 'center', 'font-mono')}
+
+                              {/* T: Cash 1 */}
+                              {renderTextCell('cash_1', nom.cash_1, 'center', 'font-mono')}
+
+                              {/* U: Sales order 2 */}
+                              {renderTextCell('sales_order_2', nom.sales_order_2)}
+
+                              {/* V: Fuel (Ltrs) 2 */}
+                              {renderTextCell('fuel_ltrs_2', nom.fuel_ltrs_2, 'center', 'font-mono')}
+
+                              {/* W: Cash 2 */}
+                              {renderTextCell('cash_2', nom.cash_2, 'center', 'font-mono')}
                               
-                              {/* H: DESTINATION (Editable inline) */}
-                              <td 
-                                onClick={() => startEditCell(nom.id, 'destination', nom.destination)}
-                                className="border border-gray-300 px-2 text-left font-bold uppercase truncate cursor-pointer hover:bg-yellow-50 bg-gray-50/30 text-blue-900"
-                              >
-                                {editingCell?.id === nom.id && editingCell?.field === 'destination' ? (
-                                  <input
-                                    autoFocus
-                                    value={editValue}
-                                    onChange={e => setEditValue(e.target.value)}
-                                    onBlur={() => handleCellBlur(nom.id, 'destination')}
-                                    onKeyDown={e => handleCellKeyDown(e, nom.id, 'destination')}
-                                    className="w-full h-full border-none bg-yellow-100 text-left outline-none uppercase font-bold px-1"
-                                  />
-                                ) : (
-                                  nom.destination || '—'
-                                )}
-                              </td>
-                              
-                              {/* I: CARGO (Editable inline) */}
-                              <td 
-                                onClick={() => startEditCell(nom.id, 'cargo', nom.cargo)}
-                                className="border border-gray-300 px-2 text-left font-medium uppercase truncate cursor-pointer hover:bg-yellow-50 bg-gray-50/30 text-gray-700"
-                              >
-                                {editingCell?.id === nom.id && editingCell?.field === 'cargo' ? (
-                                  <input
-                                    autoFocus
-                                    value={editValue}
-                                    onChange={e => setEditValue(e.target.value)}
-                                    onBlur={() => handleCellBlur(nom.id, 'cargo')}
-                                    onKeyDown={e => handleCellKeyDown(e, nom.id, 'cargo')}
-                                    className="w-full h-full border-none bg-yellow-100 text-left outline-none uppercase font-bold px-1"
-                                  />
-                                ) : (
-                                  nom.cargo || '—'
-                                )}
-                              </td>
-                              
-                              {/* J: ACTIONS (Approve / Reject) */}
+                              {/* X: ACTIONS (Approve / Reject) */}
                               <td className="border border-gray-300 p-1 text-center bg-gray-50/50">
                                 <div className="flex items-center justify-center gap-1.5">
                                   <button
