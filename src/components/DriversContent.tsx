@@ -2,7 +2,9 @@ import React, { useState, FormEvent, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { getWeekRange } from '../lib/scoring';
-import { getAvatarUrl } from '../lib/avatar';
+
+import { getAuthUser } from '../lib/auth';
+
 import { Loader2, Search, UserPlus, Upload, LinkIcon, Edit2, Trash2, X, Phone, User, Trophy, Target, TrendingUp, FileSpreadsheet, CheckCircle, AlertCircle } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -14,6 +16,8 @@ function cn(...inputs: (string | undefined | null | false)[]) {
 
 export function DriversContent() {
   const queryClient = useQueryClient();
+  const authUser = getAuthUser();
+  const isAdmin = authUser?.role === 'admin';
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -27,6 +31,8 @@ export function DriversContent() {
   const [showAttendanceRegister, setShowAttendanceRegister] = useState(false);
   const [linkFilter, setLinkFilter] = useState<'all' | 'linked' | 'unlinked'>('all');
   const [sortBy, setSortBy] = useState<'default' | 'name-asc' | 'name-desc' | 'assigned-asc' | 'assigned-desc'>('default');
+  const [bulkSelectedDrivers, setBulkSelectedDrivers] = useState<Set<string>>(new Set());
+  const [bulkSupervisorId, setBulkSupervisorId] = useState('');
 
   const { data: drivers, isLoading } = useQuery({
     queryKey: ['driversData'],
@@ -225,6 +231,38 @@ export function DriversContent() {
     try {
       await supabase.from('drivers').delete().eq('id', id);
       queryClient.invalidateQueries({ queryKey: ['driversData'] });
+    } catch (err: any) {
+      alert(`Error: ${err.message}`);
+    }
+  };
+
+  const toggleBulkDriver = (id: string) => {
+    setBulkSelectedDrivers(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllBulkDrivers = () => {
+    const visible = filtered?.map((d: any) => d.id) || [];
+    if (bulkSelectedDrivers.size === visible.length) {
+      setBulkSelectedDrivers(new Set());
+    } else {
+      setBulkSelectedDrivers(new Set(visible));
+    }
+  };
+
+  const handleBulkAssignSupervisor = async () => {
+    if (!bulkSupervisorId || bulkSelectedDrivers.size === 0) return;
+    try {
+      for (const driverId of bulkSelectedDrivers) {
+        await supabase.from('drivers').update({ assigned_officer_id: bulkSupervisorId }).eq('id', driverId);
+      }
+      queryClient.invalidateQueries({ queryKey: ['driversData'] });
+      setBulkSelectedDrivers(new Set());
+      setBulkSupervisorId('');
+      alert(`Assigned ${bulkSelectedDrivers.size} driver${bulkSelectedDrivers.size > 1 ? 's' : ''} to supervisor.`);
     } catch (err: any) {
       alert(`Error: ${err.message}`);
     }
@@ -465,7 +503,6 @@ export function DriversContent() {
                         <td className="p-4 text-text-muted font-mono text-center">{i + 1}</td>
                         <td className="p-4">
                           <div className="flex items-center gap-3">
-                            <img src={getAvatarUrl(s.full_name)} alt="" className="w-7 h-7 rounded-full bg-border-subtle border border-border-subtle" />
                             <div>
                               <span className="font-bold text-text-bright">{s.full_name}</span>
                               {s.vehicle_id && <span className="ml-2 font-mono text-[10px] text-text-muted">({s.vehicle_id})</span>}
@@ -541,6 +578,11 @@ export function DriversContent() {
             <table className="w-full text-xs text-left whitespace-nowrap">
               <thead className="bg-bg-sidebar/50 text-[10px] uppercase font-bold text-text-muted tracking-widest border-b border-border-subtle">
                 <tr>
+                  {isAdmin && (
+                    <th className="p-5 font-normal w-10">
+                      <input type="checkbox" checked={filtered && filtered.length > 0 ? bulkSelectedDrivers.size === filtered.length : false} onChange={toggleAllBulkDrivers} className="w-4 h-4 rounded border-border-subtle bg-bg-base accent-blue-500 cursor-pointer" />
+                    </th>
+                  )}
                   <th className="p-5 font-normal">Driver Name</th>
                   <th className="p-5 font-normal">Phone</th>
                   <th className="p-5 font-normal">NRC</th>
@@ -551,16 +593,20 @@ export function DriversContent() {
               </thead>
               <tbody className="divide-y divide-border-subtle">
                 {isLoading ? (
-                  <tr><td colSpan={6} className="p-12 text-center"><Loader2 className="animate-spin inline mr-2 text-text-muted" /> Loading...</td></tr>
+                  <tr><td colSpan={isAdmin ? 8 : 7} className="p-12 text-center"><Loader2 className="animate-spin inline mr-2 text-text-muted" /> Loading...</td></tr>
                 ) : filtered && filtered.length > 0 ? (
                   filtered.map((drv: any) => {
                     const officer = profiles?.find((p: any) => p.id === drv.assigned_officer_id);
                     const driverScore = scores?.find((s: any) => s.full_name === drv.full_name);
                     return (
                       <tr key={drv.id} className="hover:bg-border-subtle/10 transition-colors">
+                        {isAdmin && (
+                          <td className="p-5 w-10">
+                            <input type="checkbox" checked={bulkSelectedDrivers.has(drv.id)} onChange={() => toggleBulkDriver(drv.id)} onClick={e => e.stopPropagation()} className="w-4 h-4 rounded border-border-subtle bg-bg-base accent-blue-500 cursor-pointer" />
+                          </td>
+                        )}
                         <td className="p-5">
                           <div className="flex items-center gap-3">
-                            <img src={getAvatarUrl(drv.full_name)} alt="" className="w-8 h-8 rounded-full bg-border-subtle border border-border-subtle" />
                             <span className="font-bold text-text-bright">{drv.full_name}</span>
                             {driverScore && (
                               <span className={cn("text-[10px] font-bold px-1.5 py-0.5 rounded",
@@ -595,7 +641,7 @@ export function DriversContent() {
                     );
                   })
                 ) : (
-                  <tr><td colSpan={6} className="p-12 text-center text-text-muted font-mono">No drivers found.</td></tr>
+                  <tr><td colSpan={isAdmin ? 8 : 7} className="p-12 text-center text-text-muted font-mono">No drivers found.</td></tr>
                 )}
               </tbody>
             </table>
@@ -603,6 +649,28 @@ export function DriversContent() {
         </div>
 
       </div>
+
+      {/* BULK SUPERVISOR ASSIGNMENT BAR */}
+      {isAdmin && bulkSelectedDrivers.size > 0 && (
+        <div className="fixed bottom-0 left-0 right-0 z-40 bg-[#18181B] border-t border-white/10 px-6 py-4 flex items-center gap-4 shadow-2xl animate-in slide-in-from-bottom-4 duration-300" style={{ marginLeft: 'var(--sidebar-width, 0px)' }}>
+          <div className="flex items-center gap-2">
+            <div className="bg-blue-500/10 text-blue-400 border border-blue-500/20 px-3 py-1 rounded-full text-xs font-bold font-mono">{bulkSelectedDrivers.size}</div>
+            <span className="text-xs text-text-muted">driver{bulkSelectedDrivers.size > 1 ? 's' : ''} selected</span>
+          </div>
+          <div className="flex-1 flex items-center gap-3">
+            <select value={bulkSupervisorId} onChange={e => setBulkSupervisorId(e.target.value)} className="bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:border-blue-500/50 outline-none cursor-pointer max-w-[300px]">
+              <option value="">-- Select Supervisor --</option>
+              {profiles?.map((p: any) => (
+                <option key={p.id} value={p.id}>{p.full_name} ({p.department})</option>
+              ))}
+            </select>
+            <button onClick={handleBulkAssignSupervisor} disabled={!bulkSupervisorId} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-5 py-2.5 rounded-xl text-xs transition-all cursor-pointer flex items-center gap-2">
+              <LinkIcon size={14} /> Assign Supervisor
+            </button>
+          </div>
+          <button onClick={() => { setBulkSelectedDrivers(new Set()); setBulkSupervisorId(''); }} className="text-text-muted hover:text-white text-xs font-bold px-3 py-2.5 cursor-pointer">Clear</button>
+        </div>
+      )}
 
       {/* CREATE / EDIT MODAL */}
       {showModal && (
@@ -709,7 +777,6 @@ export function DriversContent() {
                         <tr key={drv.id} className="hover:bg-border-subtle/10 transition-colors">
                           <td className="p-3 font-bold text-text-bright sticky left-0 bg-[#18181B] z-10 border-r border-border-subtle/50">
                             <div className="flex items-center gap-2">
-                              <img src={getAvatarUrl(drv.full_name)} alt="" className="w-6 h-6 rounded-full bg-border-subtle border border-border-subtle" />
                               <span className="truncate max-w-[150px]">{drv.full_name}</span>
                             </div>
                           </td>

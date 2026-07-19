@@ -116,6 +116,8 @@ export function VehiclesContent() {
   const [sortBy, setSortBy] = useState<'default' | 'name-asc' | 'name-desc'>('default');
   const [supervisorEditMode, setSupervisorEditMode] = useState(false);
   const [selectedSupervisorId, setSelectedSupervisorId] = useState('');
+  const [bulkSelectedVehicles, setBulkSelectedVehicles] = useState<Set<string>>(new Set());
+  const [bulkSupervisorId, setBulkSupervisorId] = useState('');
 
   const getVehicleNum = (id: string) => parseInt(id.replace(/[^0-9]/g, ''), 10) || 0;
 
@@ -268,6 +270,51 @@ export function VehiclesContent() {
       setSupervisorEditMode(false);
     } catch (err: any) {
       alert(`Error assigning supervisor: ${err.message}`);
+    }
+  };
+
+  const toggleBulkVehicle = (id: string) => {
+    setBulkSelectedVehicles(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllBulkVehicles = () => {
+    const visible = filteredData?.filter((v: any) => {
+      if (linkFilter === 'linked' && !driverByVehicle[v.id]) return false;
+      if (linkFilter === 'unlinked' && driverByVehicle[v.id]) return false;
+      if (searchQuery &&
+        !v.id.toLowerCase().includes(searchQuery.toLowerCase()) &&
+        !v.driver?.toLowerCase().includes(searchQuery.toLowerCase()) &&
+        !v.status?.toLowerCase().includes(searchQuery.toLowerCase()) &&
+        !v.horse?.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+      return true;
+    }).map((v: any) => v.id) || [];
+    if (bulkSelectedVehicles.size === visible.length) {
+      setBulkSelectedVehicles(new Set());
+    } else {
+      setBulkSelectedVehicles(new Set(visible));
+    }
+  };
+
+  const handleBulkAssignSupervisor = async () => {
+    if (!bulkSupervisorId || bulkSelectedVehicles.size === 0) return;
+    try {
+      for (const vehicleId of bulkSelectedVehicles) {
+        const linked = driverByVehicle[vehicleId];
+        if (linked) {
+          await supabase.from('drivers').update({ assigned_officer_id: bulkSupervisorId }).eq('id', linked.id);
+        }
+      }
+      queryClient.invalidateQueries({ queryKey: ['driversData'] });
+      queryClient.invalidateQueries({ queryKey: ['vehiclesData'] });
+      setBulkSelectedVehicles(new Set());
+      setBulkSupervisorId('');
+      alert(`Assigned supervisor to ${bulkSelectedVehicles.size} vehicle${bulkSelectedVehicles.size > 1 ? 's' : ''}.`);
+    } catch (err: any) {
+      alert(`Error: ${err.message}`);
     }
   };
 
@@ -624,6 +671,11 @@ export function VehiclesContent() {
               <table className="w-full text-xs text-left">
                 <thead className="bg-bg-sidebar text-text-muted uppercase text-[10px] sticky top-0 z-10 shadow-sm border-b border-border-subtle">
                   <tr>
+                    {isAdmin && (
+                      <th className="p-4 font-normal w-10">
+                        <input type="checkbox" checked={bulkSelectedVehicles.size > 0 && bulkSelectedVehicles.size === filteredData.filter((v: any) => { if (linkFilter === 'linked' && !driverByVehicle[v.id]) return false; if (linkFilter === 'unlinked' && driverByVehicle[v.id]) return false; if (searchQuery && !v.id.toLowerCase().includes(searchQuery.toLowerCase()) && !v.driver?.toLowerCase().includes(searchQuery.toLowerCase()) && !v.status?.toLowerCase().includes(searchQuery.toLowerCase()) && !v.horse?.toLowerCase().includes(searchQuery.toLowerCase())) return false; return true; }).length} onChange={toggleAllBulkVehicles} className="w-4 h-4 rounded border-border-subtle bg-bg-base accent-blue-500 cursor-pointer" />
+                      </th>
+                    )}
                     <th className="p-4 font-normal">Vehicle ID</th>
                     <th className="p-4 font-normal">Assigned Driver</th>
                     <th className="p-4 font-normal">Status</th>
@@ -666,6 +718,11 @@ export function VehiclesContent() {
                           selectedVehicle?.id === vehicle.id ? "bg-border-subtle/50" : ""
                         )}
                       >
+                        {isAdmin && (
+                          <td className="p-4 w-10">
+                            <input type="checkbox" checked={bulkSelectedVehicles.has(vehicle.id)} onChange={() => toggleBulkVehicle(vehicle.id)} onClick={e => e.stopPropagation()} className="w-4 h-4 rounded border-border-subtle bg-bg-base accent-blue-500 cursor-pointer" />
+                          </td>
+                        )}
                         <td className="p-4 font-mono text-text-bright font-bold">{vehicle.id}</td>
                         <td className="p-4">
                           {vDriver ? (
@@ -1246,6 +1303,28 @@ export function VehiclesContent() {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* BULK SUPERVISOR ASSIGNMENT BAR */}
+      {isAdmin && bulkSelectedVehicles.size > 0 && (
+        <div className="fixed bottom-0 left-0 right-0 z-40 bg-[#18181B] border-t border-white/10 px-6 py-4 flex items-center gap-4 shadow-2xl animate-in slide-in-from-bottom-4 duration-300" style={{ marginLeft: 'var(--sidebar-width, 0px)' }}>
+          <div className="flex items-center gap-2">
+            <div className="bg-blue-500/10 text-blue-400 border border-blue-500/20 px-3 py-1 rounded-full text-xs font-bold font-mono">{bulkSelectedVehicles.size}</div>
+            <span className="text-xs text-text-muted">vehicle{bulkSelectedVehicles.size > 1 ? 's' : ''} selected</span>
+          </div>
+          <div className="flex-1 flex items-center gap-3">
+            <select value={bulkSupervisorId} onChange={e => setBulkSupervisorId(e.target.value)} className="bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:border-blue-500/50 outline-none cursor-pointer max-w-[300px]">
+              <option value="">-- Select Supervisor --</option>
+              {profiles?.map((p: any) => (
+                <option key={p.id} value={p.id}>{p.full_name} ({p.department})</option>
+              ))}
+            </select>
+            <button onClick={handleBulkAssignSupervisor} disabled={!bulkSupervisorId} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-5 py-2.5 rounded-xl text-xs transition-all cursor-pointer flex items-center gap-2">
+              <Link2 size={14} /> Assign Supervisor
+            </button>
+          </div>
+          <button onClick={() => { setBulkSelectedVehicles(new Set()); setBulkSupervisorId(''); }} className="text-text-muted hover:text-white text-xs font-bold px-3 py-2.5 cursor-pointer">Clear</button>
         </div>
       )}
     </main>

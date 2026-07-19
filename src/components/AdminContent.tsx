@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { checkConnection, initializeSchema } from '../lib/db';
+import { hashPassword } from '../lib/auth';
 import { getAvatarUrl } from '../lib/avatar';
 import { 
   Loader2, 
@@ -97,7 +98,8 @@ export function AdminContent() {
     contact_email: '',
     nrc: '',
     gender: '',
-    avatar_style: ''
+    avatar_style: '',
+    password: ''
   });
 
   // Local configurations and edits states
@@ -107,6 +109,10 @@ export function AdminContent() {
   
   const [localFleetAllocations, setLocalFleetAllocations] = useState<Record<string, { profile_id: string | null; telemetry_modules: string[] }>>({});
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>('');
+  const [fleetTabMode, setFleetTabMode] = useState<'bulk' | 'telemetry'>('bulk');
+  const [selectedBulkOfficer, setSelectedBulkOfficer] = useState<string>('');
+  const [bulkSelectedVehicles, setBulkSelectedVehicles] = useState<Set<string>>(new Set());
+  const [bulkSaving, setBulkSaving] = useState(false);
 
   const [localSecurityRights, setLocalSecurityRights] = useState<Record<string, { speed_override: boolean; engine_stop: boolean; remote_lockout: boolean; maintenance_release: boolean }>>({});
   
@@ -200,7 +206,8 @@ export function AdminContent() {
   // Mutations
   const saveProfileMutation = useMutation({
     mutationFn: async (profile: any) => {
-      const { id, full_name, department, system_role, status, contact_phone, contact_email, nrc, gender, avatar_style } = profile;
+      const { id, full_name, department, system_role, status, contact_phone, contact_email, nrc, gender, avatar_style, password } = profile;
+      const password_hash = password ? await hashPassword(password) : null;
       const { error } = await supabase.rpc('admin_upsert_profile', {
         p_id: id || null,
         p_full_name: full_name || null,
@@ -212,6 +219,7 @@ export function AdminContent() {
         p_nrc: nrc || null,
         p_gender: gender || null,
         p_avatar_style: avatar_style || null,
+        p_password_hash: password_hash,
       });
       if (error) throw error;
     },
@@ -243,13 +251,13 @@ export function AdminContent() {
   // Provision modal actions
   const openCreateModal = () => {
     setEditingProfile(null);
-    setFormData({ full_name: '', department: 'Trucking', system_role: 'OFFICER', status: 'ACTIVE', contact_phone: '', contact_email: '', nrc: '', gender: '', avatar_style: '' });
+    setFormData({ full_name: '', department: 'Trucking', system_role: 'OFFICER', status: 'ACTIVE', contact_phone: '', contact_email: '', nrc: '', gender: '', avatar_style: '', password: '' });
     setIsProfileModalOpen(true);
   };
 
   const openEditModal = (profile: any) => {
     setEditingProfile(profile);
-    setFormData({ full_name: profile.full_name || '', department: profile.department || 'Trucking', system_role: profile.system_role || 'OFFICER', status: profile.status || 'ACTIVE', contact_phone: profile.contact_phone || '', contact_email: profile.contact_email || '', nrc: profile.nrc || '', gender: profile.gender || '', avatar_style: profile.avatar_style || '' });
+    setFormData({ full_name: profile.full_name || '', department: profile.department || 'Trucking', system_role: profile.system_role || 'OFFICER', status: profile.status || 'ACTIVE', contact_phone: profile.contact_phone || '', contact_email: profile.contact_email || '', nrc: profile.nrc || '', gender: profile.gender || '', avatar_style: profile.avatar_style || '', password: '' });
     setIsProfileModalOpen(true);
   };
 
@@ -400,6 +408,57 @@ export function AdminContent() {
       triggerAlert("Fleet allocation & telemetry streams updated.");
     } catch (e: any) {
       triggerAlert(`Error: ${e.message}`);
+    }
+  };
+
+  const toggleBulkVehicle = (vehicleId: string) => {
+    setBulkSelectedVehicles(prev => {
+      const next = new Set(prev);
+      if (next.has(vehicleId)) next.delete(vehicleId);
+      else next.add(vehicleId);
+      return next;
+    });
+  };
+
+  const toggleAllBulkVehicles = () => {
+    if (bulkSelectedVehicles.size === vehicles?.length) {
+      setBulkSelectedVehicles(new Set());
+    } else {
+      setBulkSelectedVehicles(new Set(vehicles?.map((v: any) => v.id) || []));
+    }
+  };
+
+  const submitBulkAssign = async () => {
+    if (!selectedBulkOfficer || bulkSelectedVehicles.size === 0) {
+      triggerAlert("Select an officer and at least one vehicle.");
+      return;
+    }
+    setBulkSaving(true);
+    try {
+      const officer = profiles?.find((p: any) => p.id === selectedBulkOfficer);
+      for (const vehicleId of bulkSelectedVehicles) {
+        const existing = localFleetAllocations[vehicleId];
+        await supabase.from('fleet_allocations').upsert({
+          vehicle_id: vehicleId,
+          profile_id: selectedBulkOfficer,
+          telemetry_modules: existing?.telemetry_modules || ['gps', 'speed'],
+          updated_at: new Date().toISOString()
+        });
+        await supabase.from('vehicles').update({
+          driver: officer?.full_name || '',
+          driver_phone: officer?.contact_phone || '',
+          driver_nrc: officer?.nrc || ''
+        }).eq('id', vehicleId);
+      }
+      queryClient.invalidateQueries({ queryKey: ['vehiclesData'] });
+      await refetchConfig();
+      triggerAlert(`Assigned ${officer?.full_name} to ${bulkSelectedVehicles.size} vehicle${bulkSelectedVehicles.size > 1 ? 's' : ''}.`);
+      setBulkSelectedVehicles(new Set());
+      setSelectedBulkOfficer('');
+    } catch (e: any) {
+      triggerAlert(`Error: ${e.message}`);
+    } finally {
+      setBulkSaving(false);
     }
   };
 
@@ -865,84 +924,182 @@ export function AdminContent() {
         {activeTab === 'fleet' && (
           <div className="space-y-6">
             <div className="bg-bg-surface border border-border-subtle p-6 rounded-3xl">
-              <h3 className="text-sm font-bold text-text-bright uppercase font-mono tracking-wider mb-2">Fleet Operator & Sensor Telemetry Allocations</h3>
-              <p className="text-xs text-text-muted mb-6">Assign horses/trailers to designated operators and configure sensor telemetry data channels.</p>
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                <div className="lg:col-span-5 border border-border-subtle rounded-2xl overflow-hidden h-[420px] overflow-y-auto">
-                  <div className="bg-bg-sidebar/50 px-4 py-3 border-b border-border-subtle text-[10px] font-bold text-text-muted uppercase tracking-wider">Select Vehicle Fleet</div>
-                  {loadingVehicles ? (
-                    <div className="p-8 text-center"><Loader2 className="animate-spin inline text-text-muted" /></div>
-                  ) : (
-                    <div className="divide-y divide-border-subtle bg-bg-base/20">
-                      {vehicles?.map((v: any) => {
-                        const allocation = localFleetAllocations[v.id] || { profile_id: null, telemetry_modules: [] };
-                        const assignedDriver = profiles?.find(p => p.id === allocation.profile_id);
-                        const activeStreamsCount = allocation.telemetry_modules?.length || 0;
-                        const isSelected = selectedVehicleId === v.id;
-                        return (
-                          <button key={v.id} onClick={() => setSelectedVehicleId(v.id)} className={cn("w-full text-left p-4 flex justify-between items-center transition-colors cursor-pointer", isSelected ? "bg-blue-600/[0.06] border-l-4 border-blue-500" : "hover:bg-border-subtle/10 border-l-4 border-transparent")}>
-                            <div>
-                              <div className="font-mono font-bold text-xs text-text-bright">{v.id} -CAC {v.horse?.substring(3) || 'ZM'}</div>
-                              <div className="text-[10px] text-text-muted font-sans mt-0.5">Driver: <span className="text-text-bright font-bold">{assignedDriver ? assignedDriver.full_name : (v.driver || 'Unassigned')}</span></div>
-                            </div>
-                            <div className="text-right">
-                              <span className="inline-block text-[9px] font-mono bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded-full font-bold">{activeStreamsCount} Sensors</span>
-                              <div className="text-[9px] text-text-muted font-mono mt-1">{v.status}</div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+              <div className="flex items-center justify-between mb-6">
+                <div>
+                  <h3 className="text-sm font-bold text-text-bright uppercase font-mono tracking-wider mb-1">Fleet Operator Allocations</h3>
+                  <p className="text-xs text-text-muted">Assign officers to vehicles and configure sensor telemetry.</p>
                 </div>
-                <div className="lg:col-span-7">
-                  {selectedVehicleId ? (
-                    <div className="border border-border-subtle rounded-2xl p-6 bg-bg-base/30 space-y-6">
-                      <div className="flex justify-between items-center pb-4 border-b border-border-subtle">
-                        <div>
-                          <span className="text-xs font-mono font-bold text-blue-400 bg-blue-400/10 px-2 py-0.5 rounded-full uppercase">Configuring {selectedVehicleId}</span>
-                          <h4 className="text-sm font-bold text-text-bright mt-1">Operator Assignment & Telemetry Visibilities</h4>
-                        </div>
-                        <button onClick={submitFleetAllocations} className="bg-blue-600 hover:bg-blue-700 text-white font-sans text-xs font-bold px-4 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1"><Check size={14} /> Save Allocation</button>
-                      </div>
-                      <div className="space-y-2">
-                        <label className="block text-[10px] uppercase font-bold text-gray-500">Designated Operator</label>
-                        <select value={localFleetAllocations[selectedVehicleId]?.profile_id || ''} onChange={e => handleFleetDriverChange(selectedVehicleId, e.target.value)} className="w-full bg-bg-surface border border-border-subtle rounded-xl px-4 py-3 text-xs text-text-bright focus:border-blue-500/50 outline-none transition-colors appearance-none cursor-pointer">
-                          <option value="">-- No Operator (Unassigned) --</option>
-                          {profiles?.filter(p => p.department === 'Trucking' || p.system_role === 'OFFICER').map((p: any) => (<option key={p.id} value={p.id}>{p.full_name} (NRC: {p.nrc || 'N/A'})</option>))}
+                <div className="flex bg-bg-base border border-border-subtle rounded-xl overflow-hidden">
+                  <button onClick={() => setFleetTabMode('bulk')} className={cn("px-4 py-2 text-xs font-bold transition-colors cursor-pointer", fleetTabMode === 'bulk' ? "bg-blue-600 text-white" : "text-text-muted hover:text-text-bright")}>Bulk Assign</button>
+                  <button onClick={() => setFleetTabMode('telemetry')} className={cn("px-4 py-2 text-xs font-bold transition-colors cursor-pointer", fleetTabMode === 'telemetry' ? "bg-blue-600 text-white" : "text-text-muted hover:text-text-bright")}>Telemetry Config</button>
+                </div>
+              </div>
+
+              {/* BULK ASSIGN MODE */}
+              {fleetTabMode === 'bulk' && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                  <div className="lg:col-span-4 space-y-4">
+                    <div className="bg-bg-base border border-border-subtle rounded-2xl p-5 space-y-4">
+                      <div>
+                        <label className="block text-[10px] uppercase font-bold text-gray-500 mb-1.5">Select Officer</label>
+                        <select value={selectedBulkOfficer} onChange={e => setSelectedBulkOfficer(e.target.value)} className="w-full bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-3 text-xs text-white focus:border-blue-500/50 outline-none transition-colors appearance-none cursor-pointer">
+                          <option value="">-- Choose officer --</option>
+                          {profiles?.filter((p: any) => p.department === 'Trucking' || p.system_role === 'OFFICER').map((p: any) => (
+                            <option key={p.id} value={p.id}>{p.full_name} ({p.department})</option>
+                          ))}
                         </select>
                       </div>
-                      <div className="space-y-3">
-                        <label className="block text-[10px] uppercase font-bold text-gray-500">Active Sensor Telemetries</label>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          {[
-                            { id: 'gps', label: 'GPS Tracking Stream', desc: 'Real-time latitude, longitude, and trip routing.' },
-                            { id: 'speed', label: 'Speed Governor Monitor', desc: 'Aggregates speed ticks and triggers alerts on thresholds.' },
-                            { id: 'fuel', label: 'Fuel Sensing System', desc: 'Monitors fuel tanks levels, warning logs on drops.' },
-                            { id: 'diagnostics', label: 'Engine OBD-II Diagnostics', desc: 'Trouble code codes, water temperatures, and oil meters.' },
-                            { id: 'maintenance', label: 'Maintenance Scheduling Alerts', desc: 'Forecast workshop entries based on logged mileage.' }
-                          ].map(stream => {
-                            const alloc = localFleetAllocations[selectedVehicleId] || { profile_id: null, telemetry_modules: [] };
-                            const streams = alloc.telemetry_modules || [];
-                            const isChecked = streams.includes(stream.id);
+                      {selectedBulkOfficer && (
+                        <div className="bg-[#0E0E11] rounded-xl p-4 border border-white/5">
+                          <p className="text-[10px] text-gray-500 font-bold uppercase mb-1">Currently assigned vehicles</p>
+                          {(() => {
+                            const assigned = vehicles?.filter((v: any) => {
+                              const alloc = localFleetAllocations[v.id];
+                              return alloc?.profile_id === selectedBulkOfficer;
+                            }) || [];
+                            if (assigned.length === 0) return <p className="text-xs text-text-muted italic">None</p>;
                             return (
-                              <div key={stream.id} className="flex items-center gap-3 bg-bg-surface border border-border-subtle p-3 rounded-xl hover:bg-border-subtle/5 transition-colors">
-                                <input type="checkbox" id={`tele-${stream.id}`} checked={isChecked} onChange={e => handleFleetTelemetryToggle(selectedVehicleId, stream.id, e.target.checked)} className="w-4 h-4 rounded border-border-subtle bg-bg-base text-blue-600 focus:ring-blue-500 accent-blue-500 cursor-pointer" />
-                                <label htmlFor={`tele-${stream.id}`} className="cursor-pointer select-none">
-                                  <div className="text-xs font-bold text-text-bright flex items-center gap-1"><Cpu size={12} className="text-blue-400" /> {stream.label}</div>
-                                  <p className="text-[10px] text-text-muted font-sans mt-0.5">{stream.desc}</p>
-                                </label>
+                              <div className="flex flex-wrap gap-1.5 mt-2">
+                                {assigned.map((v: any) => (
+                                  <span key={v.id} className="text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full">{v.id}</span>
+                                ))}
                               </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+                    </div>
+                    <button onClick={submitBulkAssign} disabled={!selectedBulkOfficer || bulkSelectedVehicles.size === 0 || bulkSaving} className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl transition-all cursor-pointer text-xs flex items-center justify-center gap-2">
+                      {bulkSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                      {bulkSaving ? 'Saving...' : `Assign to ${bulkSelectedVehicles.size || ''} vehicle${bulkSelectedVehicles.size !== 1 ? 's' : ''}`}
+                    </button>
+                  </div>
+                  <div className="lg:col-span-8 border border-border-subtle rounded-2xl overflow-hidden">
+                    <div className="bg-bg-sidebar/50 px-4 py-3 border-b border-border-subtle flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">Select Vehicles</span>
+                      <div className="flex items-center gap-3">
+                        <span className="text-[10px] font-mono text-text-muted">{bulkSelectedVehicles.size} selected</span>
+                        <button onClick={toggleAllBulkVehicles} className="text-[10px] text-blue-400 hover:text-blue-300 font-bold cursor-pointer">{bulkSelectedVehicles.size === vehicles?.length ? 'Deselect All' : 'Select All'}</button>
+                      </div>
+                    </div>
+                    <div className="max-h-[420px] overflow-y-auto">
+                      {loadingVehicles ? (
+                        <div className="p-8 text-center"><Loader2 className="animate-spin inline text-text-muted" /></div>
+                      ) : (
+                        <div className="divide-y divide-border-subtle">
+                          {vehicles?.map((v: any) => {
+                            const allocation = localFleetAllocations[v.id] || { profile_id: null, telemetry_modules: [] };
+                            const assignedOfficer = profiles?.find((p: any) => p.id === allocation.profile_id);
+                            const isChecked = bulkSelectedVehicles.has(v.id);
+                            return (
+                              <label key={v.id} className={cn("flex items-center gap-4 px-4 py-3 cursor-pointer transition-colors", isChecked ? "bg-blue-600/[0.06]" : "hover:bg-border-subtle/10")}>
+                                <input type="checkbox" checked={isChecked} onChange={() => toggleBulkVehicle(v.id)} className="w-4 h-4 rounded border-border-subtle bg-bg-base text-blue-600 accent-blue-500 cursor-pointer shrink-0" />
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono font-bold text-xs text-text-bright">{v.id}</span>
+                                    <span className="text-[10px] text-text-muted">—</span>
+                                    <span className="text-[10px] text-text-muted truncate">{v.status}</span>
+                                  </div>
+                                  <div className="text-[10px] text-text-muted mt-0.5">
+                                    {assignedOfficer ? (
+                                      <span>Assigned: <span className="text-text-bright font-bold">{assignedOfficer.full_name}</span></span>
+                                    ) : (
+                                      <span className="italic">Unassigned</span>
+                                    )}
+                                  </div>
+                                </div>
+                              </label>
                             );
                           })}
                         </div>
-                      </div>
+                      )}
                     </div>
-                  ) : (
-                    <div className="border border-dashed border-border-subtle rounded-2xl p-16 text-center text-text-muted font-mono text-xs">Select a vehicle plate from the left fleet menu to configure operator assignments and sensor channels.</div>
-                  )}
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {/* TELEMETRY CONFIG MODE */}
+              {fleetTabMode === 'telemetry' && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                  <div className="lg:col-span-5 border border-border-subtle rounded-2xl overflow-hidden h-[420px] overflow-y-auto">
+                    <div className="bg-bg-sidebar/50 px-4 py-3 border-b border-border-subtle text-[10px] font-bold text-text-muted uppercase tracking-wider">Select Vehicle Fleet</div>
+                    {loadingVehicles ? (
+                      <div className="p-8 text-center"><Loader2 className="animate-spin inline text-text-muted" /></div>
+                    ) : (
+                      <div className="divide-y divide-border-subtle bg-bg-base/20">
+                        {vehicles?.map((v: any) => {
+                          const allocation = localFleetAllocations[v.id] || { profile_id: null, telemetry_modules: [] };
+                          const assignedDriver = profiles?.find(p => p.id === allocation.profile_id);
+                          const activeStreamsCount = allocation.telemetry_modules?.length || 0;
+                          const isSelected = selectedVehicleId === v.id;
+                          return (
+                            <button key={v.id} onClick={() => setSelectedVehicleId(v.id)} className={cn("w-full text-left p-4 flex justify-between items-center transition-colors cursor-pointer", isSelected ? "bg-blue-600/[0.06] border-l-4 border-blue-500" : "hover:bg-border-subtle/10 border-l-4 border-transparent")}>
+                              <div>
+                                <div className="font-mono font-bold text-xs text-text-bright">{v.id} -CAC {v.horse?.substring(3) || 'ZM'}</div>
+                                <div className="text-[10px] text-text-muted font-sans mt-0.5">Driver: <span className="text-text-bright font-bold">{assignedDriver ? assignedDriver.full_name : (v.driver || 'Unassigned')}</span></div>
+                              </div>
+                              <div className="text-right">
+                                <span className="inline-block text-[9px] font-mono bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded-full font-bold">{activeStreamsCount} Sensors</span>
+                                <div className="text-[9px] text-text-muted font-mono mt-1">{v.status}</div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  <div className="lg:col-span-7">
+                    {selectedVehicleId ? (
+                      <div className="border border-border-subtle rounded-2xl p-6 bg-bg-base/30 space-y-6">
+                        <div className="flex justify-between items-center pb-4 border-b border-border-subtle">
+                          <div>
+                            <span className="text-xs font-mono font-bold text-blue-400 bg-blue-400/10 px-2 py-0.5 rounded-full uppercase">Configuring {selectedVehicleId}</span>
+                            <h4 className="text-sm font-bold text-text-bright mt-1">Telemetry Sensor Channels</h4>
+                          </div>
+                          <button onClick={submitFleetAllocations} className="bg-blue-600 hover:bg-blue-700 text-white font-sans text-xs font-bold px-4 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1"><Check size={14} /> Save Telemetry</button>
+                        </div>
+                        <div className="space-y-2">
+                          <label className="block text-[10px] uppercase font-bold text-gray-500">Assigned Operator</label>
+                          <div className="w-full bg-bg-surface border border-border-subtle rounded-xl px-4 py-3 text-xs text-text-bright">
+                            {(() => {
+                              const alloc = localFleetAllocations[selectedVehicleId];
+                              const officer = profiles?.find((p: any) => p.id === alloc?.profile_id);
+                              return officer ? `${officer.full_name} (${officer.department})` : <span className="text-text-muted italic">Unassigned — use Bulk Assign tab</span>;
+                            })()}
+                          </div>
+                        </div>
+                        <div className="space-y-3">
+                          <label className="block text-[10px] uppercase font-bold text-gray-500">Active Sensor Telemetries</label>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            {[
+                              { id: 'gps', label: 'GPS Tracking Stream', desc: 'Real-time latitude, longitude, and trip routing.' },
+                              { id: 'speed', label: 'Speed Governor Monitor', desc: 'Aggregates speed ticks and triggers alerts on thresholds.' },
+                              { id: 'fuel', label: 'Fuel Sensing System', desc: 'Monitors fuel tanks levels, warning logs on drops.' },
+                              { id: 'diagnostics', label: 'Engine OBD-II Diagnostics', desc: 'Trouble code codes, water temperatures, and oil meters.' },
+                              { id: 'maintenance', label: 'Maintenance Scheduling Alerts', desc: 'Forecast workshop entries based on logged mileage.' }
+                            ].map(stream => {
+                              const alloc = localFleetAllocations[selectedVehicleId] || { profile_id: null, telemetry_modules: [] };
+                              const streams = alloc.telemetry_modules || [];
+                              const isChecked = streams.includes(stream.id);
+                              return (
+                                <div key={stream.id} className="flex items-center gap-3 bg-bg-surface border border-border-subtle p-3 rounded-xl hover:bg-border-subtle/5 transition-colors">
+                                  <input type="checkbox" id={`tele-${stream.id}`} checked={isChecked} onChange={e => handleFleetTelemetryToggle(selectedVehicleId, stream.id, e.target.checked)} className="w-4 h-4 rounded border-border-subtle bg-bg-base text-blue-600 focus:ring-blue-500 accent-blue-500 cursor-pointer" />
+                                  <label htmlFor={`tele-${stream.id}`} className="cursor-pointer select-none">
+                                    <div className="text-xs font-bold text-text-bright flex items-center gap-1"><Cpu size={12} className="text-blue-400" /> {stream.label}</div>
+                                    <p className="text-[10px] text-text-muted font-sans mt-0.5">{stream.desc}</p>
+                                  </label>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="border border-dashed border-border-subtle rounded-2xl p-16 text-center text-text-muted font-mono text-xs">Select a vehicle plate from the left fleet menu to configure sensor channels.</div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -968,7 +1125,7 @@ export function AdminContent() {
                         const supervisingOfficer = profiles?.find(p => p.id === drv.assigned_officer_id);
                         return (
                           <tr key={drv.id} className="hover:bg-border-subtle/10 transition-colors">
-                            <td className="p-5"><div className="flex items-center gap-3"><img src={getAvatarUrl(drv.full_name)} alt={drv.full_name} className="w-8 h-8 rounded-full bg-border-subtle border border-border-subtle" /><span className="font-bold text-text-bright">{drv.full_name}</span></div></td>
+                            <td className="p-5"><div className="flex items-center gap-3"><span className="font-bold text-text-bright">{drv.full_name}</span></div></td>
                             <td className="p-5 font-mono">{drv.phone || 'N/A'}</td>
                             <td className="p-5 font-mono">{drv.nrc || 'N/A'}</td>
                             <td className="p-5">{supervisingOfficer ? <span className="font-semibold text-blue-400">{supervisingOfficer.full_name} ({supervisingOfficer.department})</span> : <span className="text-text-muted italic">Unlinked</span>}</td>
@@ -1129,7 +1286,6 @@ export function AdminContent() {
                         <tr key={profile.id} className="hover:bg-border-subtle/10 transition-colors">
                           <td className="p-4">
                             <div className="flex items-center gap-3">
-                              <img src={getAvatarUrl(profile.full_name, profile)} alt={profile.full_name} className="w-7 h-7 rounded-full bg-border-subtle" />
                               <div className="font-bold text-text-bright">{profile.full_name}</div>
                             </div>
                           </td>
@@ -1332,6 +1488,19 @@ export function AdminContent() {
                 <div><label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">Department</label><select required value={formData.department} onChange={e => setFormData({...formData, department: e.target.value})} className="w-full bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:border-blue-500/50 outline-none transition-colors appearance-none cursor-pointer"><option value="Trucking">Trucking (Drivers)</option><option value="Dispatch">Dispatch</option><option value="Operations">Operations</option><option value="Management">Management</option><option value="Workshop">Workshop</option></select></div>
                 <div><label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">System Role</label><select required value={formData.system_role} onChange={e => setFormData({...formData, system_role: e.target.value})} className="w-full bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:border-blue-500/50 outline-none transition-colors appearance-none cursor-pointer"><option value="OFFICER">Officer</option><option value="MANAGEMENT">Management</option><option value="ADMIN">Admin</option><option value="DRIVER">Driver</option></select></div>
                 <div className="col-span-2"><label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">Contact Email</label><input type="email" value={formData.contact_email} onChange={e => setFormData({...formData, contact_email: e.target.value})} className="w-full bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:border-blue-500/50 outline-none transition-colors" placeholder="email@kineticlabs.co" /></div>
+                <div className="col-span-2">
+                  <label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">
+                    {editingProfile ? 'New Password (leave blank to keep current)' : 'Password'}
+                  </label>
+                  <input 
+                    required={!editingProfile} 
+                    type="password" 
+                    value={formData.password} 
+                    onChange={e => setFormData({...formData, password: e.target.value})} 
+                    className="w-full bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:border-blue-500/50 outline-none transition-colors" 
+                    placeholder={editingProfile ? "••••••••" : "Enter password"} 
+                  />
+                </div>
                 <div><label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">Contact Phone</label><input type="text" value={formData.contact_phone} onChange={e => setFormData({...formData, contact_phone: e.target.value})} className="w-full bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:border-blue-500/50 outline-none transition-colors" placeholder="+260 97 XXX XXXX" /></div>
                 <div><label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">Status</label><select value={formData.status} onChange={e => setFormData({...formData, status: e.target.value})} className="w-full bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:border-blue-500/50 outline-none transition-colors appearance-none cursor-pointer"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="SUSPENDED">Suspended</option></select></div>
                 <div className="col-span-2"><label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">NRC Number (Required for Drivers)</label><input type="text" value={formData.nrc} onChange={e => setFormData({...formData, nrc: e.target.value})} className="w-full bg-[#0E0E11] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:border-blue-500/50 outline-none transition-colors" placeholder="123456/78/9" /></div>

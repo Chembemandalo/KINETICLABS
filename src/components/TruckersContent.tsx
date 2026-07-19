@@ -193,7 +193,6 @@ export function TruckersContent() {
                       <div key={d.id} className="bg-bg-sidebar border border-border-subtle p-3 rounded-xl">
                         <div className="flex items-center justify-between mb-2">
                           <div className="flex items-center gap-2">
-                            <img src={getAvatarUrl(d.full_name)} alt="" className="w-7 h-7 rounded-full bg-bg-base border border-border-subtle" />
                             <div>
                               <div className="text-sm font-bold text-text-bright">{d.full_name}</div>
                               <div className="text-[10px] text-text-muted font-mono">{d.phone || 'No phone'}</div>
