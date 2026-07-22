@@ -116,7 +116,8 @@ const statusOptions = [
    "In the Yard",
    "Breakdown",
    "Workshop",
-   "Out of Fuel"
+   "Out of Fuel",
+   "Others"
 ];
 
 const statusStyles: Record<string, { tableClass: string, badgeClass: string, titleClass: string }> = {
@@ -159,6 +160,11 @@ const statusStyles: Record<string, { tableClass: string, badgeClass: string, tit
       tableClass: "border-[#4338CA] bg-[#4338CA]/5",
       badgeClass: "text-[#818CF8] border-[#4338CA] bg-[#4338CA]/20",
       titleClass: "text-white bg-[#4338CA]"
+   },
+   "Others": {
+      tableClass: "border-[#baa2ae] bg-[#baa2ae]/5",
+      badgeClass: "text-[#d4c4cc] border-[#baa2ae] bg-[#baa2ae]/20",
+      titleClass: "text-white bg-[#baa2ae]"
    }
 };
 
@@ -638,15 +644,16 @@ export function TrackingContent() {
       vehicles: filteredVehicles.filter((v: any) => v.liveStatus === status)
    })).filter(g => g.vehicles.length > 0);
 
-   const stats = {
-      toYard: filteredVehicles.filter((v: any) => v.liveStatus === 'Enroute to Yard').length,
-      toMine: filteredVehicles.filter((v: any) => v.liveStatus === 'Enroute to Mine').length,
-      inYard: filteredVehicles.filter((v: any) => v.liveStatus === 'In the Yard').length,
-      breakdowns: filteredVehicles.filter((v: any) => v.liveStatus === 'Breakdown').length,
-      workshop: filteredVehicles.filter((v: any) => v.liveStatus === 'Workshop').length,
-      outOfFuel: filteredVehicles.filter((v: any) => v.liveStatus === 'Out of Fuel').length,
-      total: filteredVehicles.length
-   };
+    const stats = {
+       toYard: filteredVehicles.filter((v: any) => v.liveStatus === 'Enroute to Yard').length,
+       toMine: filteredVehicles.filter((v: any) => v.liveStatus === 'Enroute to Mine').length,
+       inYard: filteredVehicles.filter((v: any) => v.liveStatus === 'In the Yard').length,
+       breakdowns: filteredVehicles.filter((v: any) => v.liveStatus === 'Breakdown').length,
+       workshop: filteredVehicles.filter((v: any) => v.liveStatus === 'Workshop').length,
+       outOfFuel: filteredVehicles.filter((v: any) => v.liveStatus === 'Out of Fuel').length,
+       others: filteredVehicles.filter((v: any) => v.liveStatus === 'Others').length,
+       total: filteredVehicles.length
+    };
 
    const handleSaveLiveFleetReport = async () => {
       try {
@@ -780,15 +787,16 @@ export function TrackingContent() {
 
             {/* Legend */}
             <div className="flex flex-wrap items-center gap-4 text-[10px] uppercase font-bold tracking-wider text-gray-400">
-               {statusOptions.map(status => {
-                  const colorDot = status === 'Enroute to Yard' ? 'text-[#3B82F6]'
-                     : status === 'Enroute to Mine' ? 'text-[#22C55E]'
-                        : status === 'Loaded' || status === 'Offloaded' ? 'text-[#14B8A6]'
-                           : status === 'In the Yard' ? 'text-[#818CF8]'
-                              : status === 'Workshop' ? 'text-[#F59E0B]'
-                                 : status === 'Breakdown' ? 'text-[#EF4444]'
-                                    : status === 'Out of Fuel' ? 'text-[#EAB308]'
-                                       : 'text-gray-500';
+                {statusOptions.map(status => {
+                   const colorDot = status === 'Enroute to Yard' ? 'text-[#3B82F6]'
+                      : status === 'Enroute to Mine' ? 'text-[#22C55E]'
+                         : status === 'Loaded' || status === 'Offloaded' ? 'text-[#14B8A6]'
+                            : status === 'In the Yard' ? 'text-[#818CF8]'
+                               : status === 'Workshop' ? 'text-[#F59E0B]'
+                                  : status === 'Breakdown' ? 'text-[#EF4444]'
+                                     : status === 'Out of Fuel' ? 'text-[#EAB308]'
+                                        : status === 'Others' ? 'text-[#baa2ae]'
+                                           : 'text-gray-500';
                   return (
                      <div key={status} className="flex items-center gap-1.5">
                         <span className={colorDot}>●</span>
@@ -1277,10 +1285,14 @@ export function TrackingContent() {
                               <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.breakdowns}</div>
                               <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Total Breakdowns</div>
                            </div>
-                           <div>
-                              <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.workshop}</div>
-                              <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">In Workshop</div>
-                           </div>
+                            <div>
+                               <div className="text-3xl font-black text-white font-mono leading-none mb-1">{stats.workshop}</div>
+                               <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">In Workshop</div>
+                            </div>
+                            <div>
+                               <div className="text-3xl font-black font-mono leading-none mb-1" style={{ color: '#baa2ae' }}>{stats.others}</div>
+                               <div className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Other Loads</div>
+                            </div>
                            <div className="col-span-2 pt-4 border-t border-white/5 flex items-center justify-between">
                               <div>
                                  <div className="text-3xl font-black text-emerald-400 font-mono leading-none mb-1">{stats.total}</div>
@@ -1502,14 +1514,15 @@ export function TrackingContent() {
                                     {modalFiltered.map((v: any) => {
                                        const isActive = v.id === currentSelectedId;
 
-                                       const dotColor = v.status === 'Enroute to Yard' ? 'bg-[#3B82F6]'
-                                          : v.status === 'Enroute to Mine' ? 'bg-[#22C55E]'
-                                             : v.status === 'Loaded' || v.status === 'Offloaded' ? 'bg-[#2DD4BF]'
-                                                : v.status === 'In the Yard' ? 'bg-[#818CF8]'
-                                                   : v.status === 'Breakdown' ? 'bg-[#F87171]'
-                                                      : v.status === 'Workshop' ? 'bg-[#FBBF24]'
-                                                         : v.status === 'Out of Fuel' ? 'bg-[#EAB308]'
-                                                            : 'bg-text-bright';
+                                        const dotColor = v.status === 'Enroute to Yard' ? 'bg-[#3B82F6]'
+                                           : v.status === 'Enroute to Mine' ? 'bg-[#22C55E]'
+                                              : v.status === 'Loaded' || v.status === 'Offloaded' ? 'bg-[#2DD4BF]'
+                                                 : v.status === 'In the Yard' ? 'bg-[#818CF8]'
+                                                    : v.status === 'Breakdown' ? 'bg-[#F87171]'
+                                                       : v.status === 'Workshop' ? 'bg-[#FBBF24]'
+                                                          : v.status === 'Out of Fuel' ? 'bg-[#EAB308]'
+                                                             : v.status === 'Others' ? 'bg-[#baa2ae]'
+                                                                : 'bg-text-bright';
 
                                        return (
                                           <button
@@ -1562,17 +1575,18 @@ export function TrackingContent() {
                                                 </div>
                                                 <div className="bg-bg-base/60 p-2.5 rounded-xl border border-border-subtle">
                                                    <span className="block text-[8px] uppercase tracking-wider font-bold text-text-muted">Truck Status</span>
-                                                   <span className={cn(
-                                                      "text-[10px] font-bold block truncate mt-0.5 uppercase",
-                                                      selectedActiveVehicle.status === "Enroute to Yard" ? "text-blue-600 dark:text-blue-400"
-                                                         : selectedActiveVehicle.status === "Enroute to Mine" ? "text-emerald-600 dark:text-emerald-400"
-                                                            : selectedActiveVehicle.status === "Loaded" || selectedActiveVehicle.status === "Offloaded" ? "text-teal-600 dark:text-teal-400"
-                                                               : selectedActiveVehicle.status === "In the Yard" ? "text-indigo-600 dark:text-indigo-400"
-                                                                  : selectedActiveVehicle.status === "Breakdown" ? "text-red-600 dark:text-red-400"
-                                                                     : selectedActiveVehicle.status === "Workshop" ? "text-amber-600 dark:text-amber-400"
-                                                                        : selectedActiveVehicle.status === "Out of Fuel" ? "text-yellow-600 dark:text-yellow-400"
-                                                                           : "text-text-base"
-                                                   )}>
+                                                    <span className={cn(
+                                                       "text-[10px] font-bold block truncate mt-0.5 uppercase",
+                                                       selectedActiveVehicle.status === "Enroute to Yard" ? "text-blue-600 dark:text-blue-400"
+                                                          : selectedActiveVehicle.status === "Enroute to Mine" ? "text-emerald-600 dark:text-emerald-400"
+                                                             : selectedActiveVehicle.status === "Loaded" || selectedActiveVehicle.status === "Offloaded" ? "text-teal-600 dark:text-teal-400"
+                                                                : selectedActiveVehicle.status === "In the Yard" ? "text-indigo-600 dark:text-indigo-400"
+                                                                   : selectedActiveVehicle.status === "Breakdown" ? "text-red-600 dark:text-red-400"
+                                                                      : selectedActiveVehicle.status === "Workshop" ? "text-amber-600 dark:text-amber-400"
+                                                                         : selectedActiveVehicle.status === "Out of Fuel" ? "text-yellow-600 dark:text-yellow-400"
+                                                                            : selectedActiveVehicle.status === "Others" ? "text-[#baa2ae]"
+                                                                               : "text-text-base"
+                                                    )}>
                                                       {selectedActiveVehicle.status}
                                                    </span>
                                                 </div>
@@ -2102,27 +2116,29 @@ export function TrackingContent() {
                                                       }}
                                                       className={cn(
                                                          "appearance-none font-black h-full w-full outline-none text-center cursor-pointer font-sans text-[10px] py-1 rounded-full select-none uppercase transition-colors",
-                                                         statusVal === ""
-                                                            ? "border border-dashed border-white/10 text-gray-500 bg-transparent"
-                                                            : statusVal === "Enroute to Yard" ? "border border-[#2563EB] bg-[#2563EB]/20 text-[#60A5FA]"
-                                                               : statusVal === "Enroute to Mine" ? "border border-[#16A34A] bg-[#16A34A]/20 text-[#4ADE80]"
-                                                                  : statusVal === "Loaded" || statusVal === "Offloaded" ? "border border-[#0D9488] bg-[#0D9488]/20 text-[#2DD4BF]"
-                                                                     : statusVal === "In the Yard" ? "border border-[#4338CA] bg-[#4338CA]/20 text-[#818CF8]"
-                                                                        : statusVal === "Breakdown" ? "border border-[#DC2626] bg-[#DC2626]/20 text-[#F87171]"
-                                                                           : statusVal === "Workshop" ? "border border-[#D97706] bg-[#D97706]/20 text-[#FBBF24]"
-                                                                              : statusVal === "Out of Fuel" ? "border border-[#EAB308] bg-[#EAB308]/20 text-[#FDE047]"
-                                                                                 : "border border-white/10 text-text-bright bg-transparent"
+                                                       statusVal === ""
+                                                          ? "border border-dashed border-white/10 text-gray-500 bg-transparent"
+                                                          : statusVal === "Enroute to Yard" ? "border border-[#2563EB] bg-[#2563EB]/20 text-[#60A5FA]"
+                                                             : statusVal === "Enroute to Mine" ? "border border-[#16A34A] bg-[#16A34A]/20 text-[#4ADE80]"
+                                                                : statusVal === "Loaded" || statusVal === "Offloaded" ? "border border-[#0D9488] bg-[#0D9488]/20 text-[#2DD4BF]"
+                                                                   : statusVal === "In the Yard" ? "border border-[#4338CA] bg-[#4338CA]/20 text-[#818CF8]"
+                                                                      : statusVal === "Breakdown" ? "border border-[#DC2626] bg-[#DC2626]/20 text-[#F87171]"
+                                                                         : statusVal === "Workshop" ? "border border-[#D97706] bg-[#D97706]/20 text-[#FBBF24]"
+                                                                            : statusVal === "Out of Fuel" ? "border border-[#EAB308] bg-[#EAB308]/20 text-[#FDE047]"
+                                                                               : statusVal === "Others" ? "border border-[#baa2ae] bg-[#baa2ae]/20 text-[#d4c4cc]"
+                                                                                  : "border border-white/10 text-text-bright bg-transparent"
                                                       )}
                                                    >
-                                                      <option value="" className="bg-bg-surface text-text-muted">-</option>
-                                                      <option value="Enroute to Yard" className="bg-bg-surface text-blue-600 dark:text-[#60A5FA]">ENROUTE YARD</option>
-                                                      <option value="Enroute to Mine" className="bg-bg-surface text-emerald-600 dark:text-[#4ADE80]">ENROUTE MINE</option>
-                                                      <option value="Loaded" className="bg-bg-surface text-teal-600 dark:text-[#2DD4BF]">LOADED</option>
-                                                      <option value="Offloaded" className="bg-bg-surface text-teal-600 dark:text-[#2DD4BF]">OFFLOADED</option>
-                                                      <option value="In the Yard" className="bg-bg-surface text-indigo-600 dark:text-[#818CF8]">IN THE YARD</option>
-                                                      <option value="Breakdown" className="bg-bg-surface text-red-600 dark:text-[#F87171]">BREAKDOWN</option>
-                                                      <option value="Workshop" className="bg-bg-surface text-amber-600 dark:text-[#FBBF24]">WORKSHOP</option>
-                                                      <option value="Out of Fuel" className="bg-bg-surface text-yellow-400">OUT OF FUEL</option>
+                                                       <option value="" className="bg-bg-surface text-text-muted">-</option>
+                                                       <option value="Enroute to Yard" className="bg-bg-surface text-blue-600 dark:text-[#60A5FA]">ENROUTE YARD</option>
+                                                       <option value="Enroute to Mine" className="bg-bg-surface text-emerald-600 dark:text-[#4ADE80]">ENROUTE MINE</option>
+                                                       <option value="Loaded" className="bg-bg-surface text-teal-600 dark:text-[#2DD4BF]">LOADED</option>
+                                                       <option value="Offloaded" className="bg-bg-surface text-teal-600 dark:text-[#2DD4BF]">OFFLOADED</option>
+                                                       <option value="In the Yard" className="bg-bg-surface text-indigo-600 dark:text-[#818CF8]">IN THE YARD</option>
+                                                       <option value="Breakdown" className="bg-bg-surface text-red-600 dark:text-[#F87171]">BREAKDOWN</option>
+                                                       <option value="Workshop" className="bg-bg-surface text-amber-600 dark:text-[#FBBF24]">WORKSHOP</option>
+                                                       <option value="Out of Fuel" className="bg-bg-surface text-yellow-400">OUT OF FUEL</option>
+                                                       <option value="Others" className="bg-bg-surface text-[#baa2ae]">OTHER LOAD</option>
                                                    </select>
                                                 </div>
                                              </React.Fragment>

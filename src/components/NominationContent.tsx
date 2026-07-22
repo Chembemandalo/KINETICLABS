@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { getAuthUser } from '../lib/auth';
-import { Loader2, Search, Check, X, Trash2, ClipboardList, RefreshCw } from 'lucide-react';
+import { Loader2, Search, Check, X, Trash2, ClipboardList, RefreshCw, Plus, Save } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -10,7 +10,6 @@ function cn(...inputs: (string | undefined | null | false)[]) {
   return twMerge(clsx(inputs));
 }
 
-// Dropdown Options
 const loadingPointOptions = [
   "Boffar",
   "Tainyu Quarry, Chilanga",
@@ -64,6 +63,32 @@ const locationOptions = [
   "Standby"
 ];
 
+const emptyNomination = {
+  vehicle_id: '',
+  driver_name: '',
+  horse_no: '',
+  trailer_no: '',
+  nrc_no: '',
+  contact: '',
+  cargo: '',
+  tonnage: '',
+  customer: '',
+  loading_point: '',
+  destination: '',
+  district: '',
+  location: '',
+  mileage: '',
+  so_date: '',
+  sales_order_1: '',
+  fuel_ltrs_1: '',
+  cash_1: '',
+  sales_order_2: '',
+  fuel_ltrs_2: '',
+  cash_2: '',
+};
+
+const MIN_VISIBLE_ROWS = 20;
+
 export function NominationContent() {
   const queryClient = useQueryClient();
   const authUser = getAuthUser();
@@ -73,7 +98,6 @@ export function NominationContent() {
   const [editingCell, setEditingCell] = useState<{ id: string; field: string } | null>(null);
   const [editValue, setEditValue] = useState('');
 
-  // Fetch current user's profile
   const { data: profile } = useQuery({
     queryKey: ['currentUserProfile', authUser?.id],
     queryFn: async () => {
@@ -85,13 +109,11 @@ export function NominationContent() {
     enabled: !!authUser?.id
   });
 
-  // Check visibility access
   const hasAccess = role === 'admin' ||
                     profile?.system_role === 'ADMIN' ||
                     profile?.department === 'Operations' ||
                     profile?.department === 'Dispatch';
 
-  // Fetch nominations
   const { data: nominations, isLoading: loadingNoms, refetch } = useQuery({
     queryKey: ['nominationsData'],
     queryFn: async () => {
@@ -105,12 +127,43 @@ export function NominationContent() {
     }
   });
 
-  // Mutations
+  const { data: vehicles } = useQuery({
+    queryKey: ['vehiclesData'],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('vehicles').select('id, driver, driver_nrc, driver_phone, horse, trailer, location, mileage').order('id', { ascending: true });
+      if (error) throw error;
+      return data || [];
+    }
+  });
+
   const updateNominationMutation = useMutation({
     mutationFn: async ({ id, field, value }: { id: string; field: string; value: string }) => {
+      let updatePayload: any = { [field]: value };
+
+      if (field === 'vehicle_id') {
+        const cleanVal = value.toUpperCase().trim();
+        let vehicle = vehicles?.find((v: any) => v.id.toUpperCase() === cleanVal);
+        if (!vehicle && !cleanVal.startsWith('H')) {
+          vehicle = vehicles?.find((v: any) => v.id.toUpperCase() === 'H' + cleanVal);
+        }
+        if (!vehicle) {
+          throw new Error(`Vehicle "${value}" not found in database.`);
+        }
+        updatePayload = {
+          vehicle_id: vehicle.id,
+          driver_name: vehicle.driver || null,
+          horse_no: vehicle.horse || null,
+          trailer_no: vehicle.trailer || null,
+          nrc_no: vehicle.driver_nrc || null,
+          contact: vehicle.driver_phone || null,
+          location: vehicle.location || null,
+          mileage: vehicle.mileage != null ? String(vehicle.mileage) : null
+        };
+      }
+
       const { error } = await supabase
         .from('nominations')
-        .update({ [field]: value })
+        .update(updatePayload)
         .eq('id', id);
       if (error) throw error;
       return { success: true };
@@ -124,9 +177,50 @@ export function NominationContent() {
     }
   });
 
+  const addNominationMutation = useMutation({
+    mutationFn: async (nom: typeof emptyNomination) => {
+      const { error } = await supabase
+        .from('nominations')
+        .insert([{
+          vehicle_id: nom.vehicle_id,
+          driver_name: nom.driver_name || null,
+          horse_no: nom.horse_no || null,
+          trailer_no: nom.trailer_no || null,
+          nrc_no: nom.nrc_no || null,
+          contact: nom.contact || null,
+          cargo: nom.cargo || null,
+          tonnage: nom.tonnage || null,
+          customer: nom.customer || null,
+          loading_point: nom.loading_point || null,
+          destination: nom.destination || null,
+          district: nom.district || null,
+          location: nom.location || null,
+          mileage: nom.mileage || null,
+          so_date: nom.so_date || null,
+          sales_order_1: nom.sales_order_1 || null,
+          fuel_ltrs_1: nom.fuel_ltrs_1 || null,
+          cash_1: nom.cash_1 || null,
+          sales_order_2: nom.sales_order_2 || null,
+          fuel_ltrs_2: nom.fuel_ltrs_2 || null,
+          cash_2: nom.cash_2 || null,
+          date: new Date().toLocaleDateString('en-GB'),
+          status: 'PENDING',
+          created_by: authUser?.id || null,
+        }]);
+      if (error) throw error;
+      return { success: true };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['nominationsData'] });
+      alert('Nomination added successfully!');
+    },
+    onError: (err: any) => {
+      alert(`Error adding nomination: ${err.message}`);
+    }
+  });
+
   const approveNominationMutation = useMutation({
     mutationFn: async (nom: any) => {
-      // 1. Update vehicle status to "Loading" and sync destination/location
       const { error: vError } = await supabase
         .from('vehicles')
         .update({
@@ -138,7 +232,6 @@ export function NominationContent() {
         .eq('id', nom.vehicle_id);
       if (vError) throw vError;
 
-      // 2. Log movement update
       await supabase.from('tracking_logs').insert([{
         vehicle_id: nom.vehicle_id,
         driver: nom.driver_name || 'N/A',
@@ -148,7 +241,6 @@ export function NominationContent() {
         timestamp: new Date().toISOString()
       }]);
 
-      // 3. Mark nomination as APPROVED
       const { error: nomError } = await supabase
         .from('nominations')
         .update({ status: 'APPROVED' })
@@ -217,7 +309,6 @@ export function NominationContent() {
     );
   }
 
-  // Filter nominations by query
   const filtered = (nominations || []).filter((nom: any) => {
     const q = searchQuery.toLowerCase();
     return !q ||
@@ -229,7 +320,6 @@ export function NominationContent() {
       (nom.customer && nom.customer.toLowerCase().includes(q));
   });
 
-  // Group by Loading Point
   const grouped: Record<string, any[]> = {};
   filtered.forEach(nom => {
     const groupName = (nom.loading_point || 'UNASSIGNED').toUpperCase();
@@ -241,7 +331,6 @@ export function NominationContent() {
 
   const activeDate = new Date().toLocaleDateString('en-US');
 
-  // Excel mapping columns fields list to get alphabet indexes (fx bar helper)
   const excelFields = [
     'sn', 'date', 'vehicle_id', 'driver_name', 'horse_no', 'trailer_no',
     'nrc_no', 'contact', 'cargo', 'tonnage', 'customer', 'loading_point',
@@ -249,10 +338,107 @@ export function NominationContent() {
     'sales_order_1', 'fuel_ltrs_1', 'cash_1', 'sales_order_2', 'fuel_ltrs_2', 'cash_2', 'operations'
   ];
 
+  const totalCount = filtered.length;
+  const emptyRows = Math.max(0, MIN_VISIBLE_ROWS - totalCount);
+
+  const handleNewRowSubmit = async (rowId: string) => {
+    const value = editValue.trim();
+    if (!value) {
+      setEditingCell(null);
+      return;
+    }
+
+    const cleanVal = value.toUpperCase();
+    let vehicle = vehicles?.find((v: any) => v.id.toUpperCase() === cleanVal);
+    if (!vehicle && !cleanVal.startsWith('H')) {
+      vehicle = vehicles?.find((v: any) => v.id.toUpperCase() === 'H' + cleanVal);
+    }
+
+    if (!vehicle) {
+      alert(`Vehicle "${value}" not found in fleet database. Please enter a valid fleet number (e.g. H269).`);
+      setEditingCell(null);
+      return;
+    }
+
+    // Auto-populate nomination
+    const newNom = {
+      vehicle_id: vehicle.id,
+      driver_name: vehicle.driver || null,
+      horse_no: vehicle.horse || null,
+      trailer_no: vehicle.trailer || null,
+      nrc_no: vehicle.driver_nrc || null,
+      contact: vehicle.driver_phone || null,
+      location: vehicle.location || null,
+      mileage: vehicle.mileage != null ? String(vehicle.mileage) : null,
+      date: new Date().toLocaleDateString('en-GB'),
+      status: 'PENDING',
+      created_by: authUser?.id || null,
+      cargo: null,
+      tonnage: null,
+      customer: null,
+      loading_point: null,
+      destination: null,
+      district: null,
+      so_date: null,
+      sales_order_1: null,
+      fuel_ltrs_1: null,
+      cash_1: null,
+      sales_order_2: null,
+      fuel_ltrs_2: null,
+      cash_2: null
+    };
+
+    setEditingCell(null);
+    addNominationMutation.mutate(newNom);
+  };
+
+  const renderEmptyRow = (i: number, rowIdx: number) => {
+    const rowId = `new-row-${i}`;
+    const isEditing = editingCell?.id === rowId && editingCell?.field === 'vehicle_id';
+    return (
+      <tr key={rowId} className="h-8 bg-white hover:bg-emerald-50/10 text-gray-800 transition-colors">
+        <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono select-none">{rowIdx}</td>
+        <td className="border border-gray-300 text-center font-mono text-gray-400">—</td>
+        <td className="border border-gray-300 text-center font-mono text-gray-400 bg-gray-50/30">—</td>
+        <td 
+          onClick={() => {
+            setEditingCell({ id: rowId, field: 'vehicle_id' });
+            setEditValue('');
+          }}
+          className="border border-gray-300 p-0 text-center font-black text-gray-900 font-mono bg-amber-500/5 cursor-pointer hover:bg-yellow-50 min-w-[60px]"
+        >
+          {isEditing ? (
+            <input
+              autoFocus
+              value={editValue}
+              onChange={e => setEditValue(e.target.value)}
+              onBlur={() => handleNewRowSubmit(rowId)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  handleNewRowSubmit(rowId);
+                } else if (e.key === 'Escape') {
+                  setEditingCell(null);
+                }
+              }}
+              className="w-full h-full border-none bg-yellow-100 outline-none uppercase font-bold text-[11px] py-1.5 px-1"
+              placeholder="Type H No."
+            />
+          ) : (
+            <span className="text-gray-400 font-normal italic">click to add</span>
+          )}
+        </td>
+        {Array.from({ length: 20 }).map((_, colIdx) => (
+          <td key={colIdx} className="border border-gray-300 text-center font-mono text-gray-400">—</td>
+        ))}
+        <td className="border border-gray-300 text-center font-mono text-gray-400 bg-gray-50/50">—</td>
+      </tr>
+    );
+  };
+
   return (
     <main className="flex-1 flex flex-col h-full bg-bg-base text-text-base overflow-hidden font-sans">
       {/* Header */}
-      <header className="px-6 py-5 border-b border-border-subtle bg-bg-sidebar shrink-0 flex items-center justify-between">
+      <header className="px-6 py-4 border-b border-border-subtle bg-bg-sidebar shrink-0 flex items-center justify-between">
         <div>
           <div className="flex items-center text-sm font-medium text-text-muted mb-1">
             <span>Kinetic Labs</span>
@@ -260,6 +446,7 @@ export function NominationContent() {
             <span className="text-text-bright font-bold">Nomination Grid Registry</span>
           </div>
           <h1 className="text-lg font-bold text-text-bright tracking-tight uppercase">Active Vehicle Nomination Board</h1>
+          <p className="text-[10px] text-text-muted mt-0.5">{totalCount} active nomination{totalCount !== 1 ? 's' : ''} pending dispatch</p>
         </div>
 
         <div className="flex items-center gap-3">
@@ -283,12 +470,12 @@ export function NominationContent() {
         </div>
       </header>
 
-      {/* Spreadsheet grid container */}
-      <div className="flex-1 overflow-auto p-6 flex flex-col min-h-0 bg-bg-base/40">
-        <div className="w-full bg-white text-black shadow-2xl rounded-lg overflow-hidden border border-gray-300 flex flex-col min-h-0">
+      {/* Spreadsheet grid container — fills remaining height */}
+      <div className="flex-1 overflow-hidden p-4 flex flex-col min-h-0 bg-bg-base/40">
+        <div className="w-full bg-white text-black shadow-2xl rounded-lg overflow-hidden border border-gray-300 flex flex-col flex-1 min-h-0">
           
           {/* Excel Menu Bar */}
-          <div className="px-4 py-2 bg-[#f3f3f3] border-b border-gray-300 flex items-center justify-between select-none text-[11px] font-mono text-gray-600 shrink-0">
+          <div className="px-4 py-1.5 bg-[#f3f3f3] border-b border-gray-300 flex items-center justify-between select-none text-[11px] font-mono text-gray-600 shrink-0">
             <div className="flex gap-4">
               <span className="font-bold text-gray-800">FILE</span>
               <span>EDIT</span>
@@ -302,7 +489,7 @@ export function NominationContent() {
           </div>
 
           {/* Excel Formula Bar */}
-          <div className="px-4 py-1.5 bg-white border-b border-gray-200 flex items-center gap-2 select-none text-[11px] font-mono shrink-0">
+          <div className="px-4 py-1 bg-white border-b border-gray-200 flex items-center gap-2 select-none text-[11px] font-mono shrink-0">
             <div className="bg-gray-100 border border-gray-300 px-2 py-0.5 font-bold text-gray-600 min-w-[35px] text-center">
               {editingCell ? `${String.fromCharCode(65 + excelFields.indexOf(editingCell.field))}${nominations?.findIndex((x: any) => x.id === editingCell.id) + 3}` : 'A1'}
             </div>
@@ -312,9 +499,9 @@ export function NominationContent() {
             </div>
           </div>
 
-          {/* Scrollable grid area */}
-          <div className="flex-1 overflow-auto bg-gray-100">
-            <table className="min-w-max border-collapse border border-gray-300 text-[11px] font-sans table-fixed" style={{ width: '2280px' }}>
+          {/* Scrollable grid area — fills remaining height */}
+          <div className="flex-1 overflow-auto bg-gray-100 min-h-0">
+            <table className="border-collapse border border-gray-300 text-[11px] font-sans" style={{ width: '2280px' }}>
               
               {/* Column Letter coordinates */}
               <thead className="bg-[#f3f3f3] select-none sticky top-0 z-20">
@@ -361,238 +548,207 @@ export function NominationContent() {
                       <Loader2 className="animate-spin inline mr-2" /> Querying active nominations from database...
                     </td>
                   </tr>
-                ) : Object.keys(grouped).length === 0 ? (
-                  <tr>
-                    <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">2</td>
-                    <td colSpan={24} className="border border-gray-300 p-12 text-center text-gray-500 italic font-mono uppercase bg-white">
-                      No active truck nominations pending dispatch assignment.
-                    </td>
-                  </tr>
                 ) : (() => {
                   let globalRowIdx = 2;
-                  return Object.entries(grouped).map(([loadingPoint, list]) => {
-                    const sectionHeaderRow = globalRowIdx++;
-                    return (
-                      <React.Fragment key={loadingPoint}>
-                        {/* Section Group Header */}
-                        <tr className="h-7 bg-[#d9d9d9] text-gray-800 font-black">
-                          <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">{sectionHeaderRow}</td>
-                          <td colSpan={24} className="border border-gray-300 px-3 text-left uppercase tracking-wider font-extrabold text-[11px] bg-gray-200">
-                            {loadingPoint} LOADING DISPATCH POINT
-                          </td>
-                        </tr>
 
-                        {/* Column Headers */}
-                        <tr className="h-6 bg-[#5f7a5f] text-white font-extrabold uppercase text-[10px] text-center">
-                          <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">{globalRowIdx++}</td>
-                          <td className="border border-gray-300">S/N</td>
-                          <td className="border border-gray-300">Date</td>
-                          <td className="border border-gray-300">H No.</td>
-                          <td className="border border-gray-300 text-left px-2">Driver Name</td>
-                          <td className="border border-gray-300">Horse No.</td>
-                          <td className="border border-gray-300">Trailer No.</td>
-                          <td className="border border-gray-300">NRC No.</td>
-                          <td className="border border-gray-300">Phone No.</td>
-                          <td className="border border-gray-300 text-left px-2">Product Name</td>
-                          <td className="border border-gray-300">TONNAGE</td>
-                          <td className="border border-gray-300">Customer</td>
-                          <td className="border border-gray-300">Loading Point</td>
-                          <td className="border border-gray-300 text-left px-2">Off-loding Point</td>
-                          <td className="border border-gray-300">District</td>
-                          <td className="border border-gray-300">Location</td>
-                          <td className="border border-gray-300">Mileage</td>
-                          <td className="border border-gray-300">SO Date</td>
-                          <td className="border border-gray-300">Sales order 1</td>
-                          <td className="border border-gray-300">Fuel (Ltrs) 1</td>
-                          <td className="border border-gray-300">Cash 1</td>
-                          <td className="border border-gray-300">Sales order 2</td>
-                          <td className="border border-gray-300">Fuel (Ltrs) 2</td>
-                          <td className="border border-gray-300">Cash 2</td>
-                          <td className="border border-gray-300 bg-[#4e634e]">OPERATIONS</td>
-                        </tr>
+                  // Build a flat list of rows to render: grouped data + empty filler rows
+                  const rows: React.ReactNode[] = [];
 
-                        {/* List Items */}
-                        {list.map((nom: any, listIdx: number) => {
-                          const itemRow = globalRowIdx++;
-                          
-                          // Helper function to render a standard text-editable cell
-                          const renderTextCell = (field: string, val: string, textAlignment: 'center' | 'left' = 'center', textColorClass: string = 'text-gray-800') => {
-                            const isEditing = editingCell?.id === nom.id && editingCell?.field === field;
-                            return (
-                              <td 
-                                onClick={() => startEditCell(nom.id, field, val)}
-                                className={cn(
-                                  "border border-gray-300 p-0 text-xs truncate cursor-pointer hover:bg-yellow-50 bg-white font-medium",
-                                  textAlignment === 'center' ? 'text-center' : 'text-left px-2',
-                                  textColorClass
-                                )}
-                              >
-                                {isEditing ? (
-                                  <input
-                                    autoFocus
-                                    value={editValue}
-                                    onChange={e => setEditValue(e.target.value)}
-                                    onBlur={() => handleCellBlur(nom.id, field)}
-                                    onKeyDown={e => handleCellKeyDown(e, nom.id, field)}
-                                    className="w-full h-full border-none bg-yellow-100 outline-none uppercase font-bold text-[11px] py-1.5 px-1"
-                                  />
-                                ) : (
-                                  val || '—'
-                                )}
-                              </td>
-                            );
-                          };
-
-                          // Helper function to render a location select-dropdown cell
-                          const renderSelectCell = (field: string, val: string, optionsList: string[], textAlignment: 'center' | 'left' = 'center', textColorClass: string = 'text-gray-800') => {
-                            const isEditing = editingCell?.id === nom.id && editingCell?.field === field;
-                            return (
-                              <td 
-                                onClick={() => startEditCell(nom.id, field, val)}
-                                className={cn(
-                                  "border border-gray-300 p-0 text-xs truncate cursor-pointer hover:bg-yellow-50 bg-white font-bold",
-                                  textAlignment === 'center' ? 'text-center' : 'text-left px-2',
-                                  textColorClass
-                                )}
-                              >
-                                {isEditing ? (
-                                  <select
-                                    autoFocus
-                                    value={editValue}
-                                    onChange={e => {
-                                      const newVal = e.target.value;
-                                      setEditValue(newVal);
-                                      updateNominationMutation.mutate({ id: nom.id, field, value: newVal });
-                                    }}
-                                    onBlur={() => setEditingCell(null)}
-                                    className="w-full h-full border-none bg-yellow-100 outline-none uppercase font-bold text-[11px] py-1 cursor-pointer"
-                                  >
-                                    <option value="">— Select —</option>
-                                    {optionsList.map(opt => (
-                                      <option key={opt} value={opt}>{opt}</option>
-                                    ))}
-                                  </select>
-                                ) : (
-                                  val || '—'
-                                )}
-                              </td>
-                            );
-                          };
-
-                          return (
-                            <tr key={nom.id} className="h-8 bg-white hover:bg-emerald-50/20 text-gray-800 transition-colors">
-                              {/* Row Index coordinate */}
-                              <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-bold font-mono select-none">{itemRow}</td>
-                              
-                              {/* A: S/N */}
-                              <td className="border border-gray-300 text-center font-mono text-gray-500">{listIdx + 1}</td>
-                              
-                              {/* B: Date */}
-                              {renderTextCell('date', nom.date)}
-
-                              {/* C: H No. */}
-                              <td className="border border-gray-300 text-center font-black text-gray-900 font-mono bg-amber-500/5">
-                                H{nom.vehicle_id.replace('H', '')}
-                              </td>
-                              
-                              {/* D: DRIVER NAME */}
-                              {renderTextCell('driver_name', nom.driver_name, 'left', 'text-emerald-900 uppercase font-bold')}
-                              
-                              {/* E: HORSE NO */}
-                              {renderTextCell('horse_no', nom.horse_no, 'center', 'font-mono')}
-                              
-                              {/* F: TRAILER NO */}
-                              {renderTextCell('trailer_no', nom.trailer_no, 'center', 'font-mono')}
-
-                              {/* G: NRC No. */}
-                              {renderTextCell('nrc_no', nom.nrc_no, 'center', 'font-mono')}
-                              
-                              {/* H: Phone No. */}
-                              {renderTextCell('contact', nom.contact, 'center', 'font-mono')}
-                              
-                              {/* I: Product Name */}
-                              {renderTextCell('cargo', nom.cargo, 'left', 'text-gray-700 font-medium')}
-
-                              {/* J: TONNAGE */}
-                              {renderTextCell('tonnage', nom.tonnage)}
-
-                              {/* K: Customer */}
-                              {renderTextCell('customer', nom.customer)}
-
-                              {/* L: Loading Point (Dropdown) */}
-                              {renderSelectCell('loading_point', nom.loading_point, loadingPointOptions, 'center', 'text-teal-700')}
-
-                              {/* M: Off-loding Point (Dropdown) */}
-                              {renderSelectCell('destination', nom.destination, destinationOptions, 'left', 'text-blue-900')}
-
-                              {/* N: District (Dropdown) */}
-                              {renderSelectCell('district', nom.district, districtOptions)}
-
-                              {/* O: Location (Dropdown) */}
-                              {renderSelectCell('location', nom.location, locationOptions)}
-
-                              {/* P: Mileage */}
-                              {renderTextCell('mileage', nom.mileage, 'center', 'font-mono')}
-
-                              {/* Q: SO Date */}
-                              {renderTextCell('so_date', nom.so_date)}
-
-                              {/* R: Sales order 1 */}
-                              {renderTextCell('sales_order_1', nom.sales_order_1)}
-
-                              {/* S: Fuel (Ltrs) 1 */}
-                              {renderTextCell('fuel_ltrs_1', nom.fuel_ltrs_1, 'center', 'font-mono')}
-
-                              {/* T: Cash 1 */}
-                              {renderTextCell('cash_1', nom.cash_1, 'center', 'font-mono')}
-
-                              {/* U: Sales order 2 */}
-                              {renderTextCell('sales_order_2', nom.sales_order_2)}
-
-                              {/* V: Fuel (Ltrs) 2 */}
-                              {renderTextCell('fuel_ltrs_2', nom.fuel_ltrs_2, 'center', 'font-mono')}
-
-                              {/* W: Cash 2 */}
-                              {renderTextCell('cash_2', nom.cash_2, 'center', 'font-mono')}
-                              
-                              {/* X: ACTIONS (Approve / Reject) */}
-                              <td className="border border-gray-300 p-1 text-center bg-gray-50/50">
-                                <div className="flex items-center justify-center gap-1.5">
-                                  <button
-                                    onClick={() => {
-                                      if (window.confirm(`Approve dispatch for truck H${nom.vehicle_id.replace('H','')}? This will update unit details status to 'Loading'.`)) {
-                                        approveNominationMutation.mutate(nom);
-                                      }
-                                    }}
-                                    disabled={approveNominationMutation.isPending}
-                                    className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded flex items-center gap-0.5 transition cursor-pointer text-[9px]"
-                                    title="Approve & Dispatch"
-                                  >
-                                    <Check size={10} /> DISPATCH
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      if (window.confirm(`Delete nomination for H${nom.vehicle_id.replace('H','')}?`)) {
-                                        deleteNominationMutation.mutate(nom.id);
-                                      }
-                                    }}
-                                    disabled={deleteNominationMutation.isPending}
-                                    className="p-1 text-red-600 hover:bg-red-50 rounded transition cursor-pointer hover:text-red-800"
-                                    title="Reject Nomination"
-                                  >
-                                    <Trash2 size={12} />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </React.Fragment>
+                  if (Object.keys(grouped).length === 0) {
+                    rows.push(
+                      <tr key="empty-state">
+                        <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">{globalRowIdx++}</td>
+                        <td colSpan={24} className="border border-gray-300 p-12 text-center text-gray-500 italic font-mono uppercase bg-white">
+                          No active truck nominations pending dispatch assignment.
+                        </td>
+                      </tr>
                     );
-                  });
+                    // Fill empty rows to meet minimum
+                    for (let i = 0; i < emptyRows - 1; i++) {
+                      rows.push(renderEmptyRow(i, globalRowIdx++));
+                    }
+                  } else {
+                    Object.entries(grouped).forEach(([loadingPoint, list]) => {
+                      const sectionHeaderRow = globalRowIdx++;
+                      rows.push(
+                        <React.Fragment key={loadingPoint}>
+                          <tr className="h-7 bg-[#d9d9d9] text-gray-800 font-black">
+                            <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">{sectionHeaderRow}</td>
+                            <td colSpan={24} className="border border-gray-300 px-3 text-left uppercase tracking-wider font-extrabold text-[11px] bg-gray-200">
+                              {loadingPoint} LOADING DISPATCH POINT
+                            </td>
+                          </tr>
+
+                          <tr className="h-6 bg-[#5f7a5f] text-white font-extrabold uppercase text-[10px] text-center">
+                            <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-mono">{globalRowIdx++}</td>
+                            <td className="border border-gray-300">S/N</td>
+                            <td className="border border-gray-300">Date</td>
+                            <td className="border border-gray-300">H No.</td>
+                            <td className="border border-gray-300 text-left px-2">Driver Name</td>
+                            <td className="border border-gray-300">Horse No.</td>
+                            <td className="border border-gray-300">Trailer No.</td>
+                            <td className="border border-gray-300">NRC No.</td>
+                            <td className="border border-gray-300">Phone No.</td>
+                            <td className="border border-gray-300 text-left px-2">Product Name</td>
+                            <td className="border border-gray-300">TONNAGE</td>
+                            <td className="border border-gray-300">Customer</td>
+                            <td className="border border-gray-300">Loading Point</td>
+                            <td className="border border-gray-300 text-left px-2">Off-loding Point</td>
+                            <td className="border border-gray-300">District</td>
+                            <td className="border border-gray-300">Location</td>
+                            <td className="border border-gray-300">Mileage</td>
+                            <td className="border border-gray-300">SO Date</td>
+                            <td className="border border-gray-300">Sales order 1</td>
+                            <td className="border border-gray-300">Fuel (Ltrs) 1</td>
+                            <td className="border border-gray-300">Cash 1</td>
+                            <td className="border border-gray-300">Sales order 2</td>
+                            <td className="border border-gray-300">Fuel (Ltrs) 2</td>
+                            <td className="border border-gray-300">Cash 2</td>
+                            <td className="border border-gray-300 bg-[#4e634e]">OPERATIONS</td>
+                          </tr>
+
+                          {list.map((nom: any, listIdx: number) => {
+                            const itemRow = globalRowIdx++;
+                            
+                            const renderTextCell = (field: string, val: string, textAlignment: 'center' | 'left' = 'center', textColorClass: string = 'text-gray-800') => {
+                              const isEditing = editingCell?.id === nom.id && editingCell?.field === field;
+                              return (
+                                <td 
+                                  onClick={() => startEditCell(nom.id, field, val)}
+                                  className={cn(
+                                    "border border-gray-300 p-0 text-xs truncate cursor-pointer hover:bg-yellow-50 bg-white font-medium",
+                                    textAlignment === 'center' ? 'text-center' : 'text-left px-2',
+                                    textColorClass
+                                  )}
+                                >
+                                  {isEditing ? (
+                                    <input
+                                      autoFocus
+                                      value={editValue}
+                                      onChange={e => setEditValue(e.target.value)}
+                                      onBlur={() => handleCellBlur(nom.id, field)}
+                                      onKeyDown={e => handleCellKeyDown(e, nom.id, field)}
+                                      className="w-full h-full border-none bg-yellow-100 outline-none uppercase font-bold text-[11px] py-1.5 px-1"
+                                    />
+                                  ) : (
+                                    val || '—'
+                                  )}
+                                </td>
+                              );
+                            };
+
+                            const renderSelectCell = (field: string, val: string, optionsList: string[], textAlignment: 'center' | 'left' = 'center', textColorClass: string = 'text-gray-800') => {
+                              const isEditing = editingCell?.id === nom.id && editingCell?.field === field;
+                              return (
+                                <td 
+                                  onClick={() => startEditCell(nom.id, field, val)}
+                                  className={cn(
+                                    "border border-gray-300 p-0 text-xs truncate cursor-pointer hover:bg-yellow-50 bg-white font-bold",
+                                    textAlignment === 'center' ? 'text-center' : 'text-left px-2',
+                                    textColorClass
+                                  )}
+                                >
+                                  {isEditing ? (
+                                    <select
+                                      autoFocus
+                                      value={editValue}
+                                      onChange={e => {
+                                        const newVal = e.target.value;
+                                        setEditValue(newVal);
+                                        updateNominationMutation.mutate({ id: nom.id, field, value: newVal });
+                                      }}
+                                      onBlur={() => setEditingCell(null)}
+                                      className="w-full h-full border-none bg-yellow-100 outline-none uppercase font-bold text-[11px] py-1 cursor-pointer"
+                                    >
+                                      <option value="">— Select —</option>
+                                      {optionsList.map(opt => (
+                                        <option key={opt} value={opt}>{opt}</option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    val || '—'
+                                  )}
+                                </td>
+                              );
+                            };
+
+                            return (
+                              <tr key={nom.id} className="h-8 bg-white hover:bg-emerald-50/20 text-gray-800 transition-colors">
+                                <td className="border border-gray-300 bg-[#f3f3f3] text-center text-gray-500 font-bold font-mono select-none">{itemRow}</td>
+                                <td className="border border-gray-300 text-center font-mono text-gray-500">{listIdx + 1}</td>
+                                {renderTextCell('date', nom.date)}
+                                {renderTextCell('vehicle_id', nom.vehicle_id ? `H${nom.vehicle_id.replace('H', '')}` : '', 'center', 'font-black text-gray-900 font-mono bg-amber-500/5')}
+                                {renderTextCell('driver_name', nom.driver_name, 'left', 'text-emerald-900 uppercase font-bold')}
+                                {renderTextCell('horse_no', nom.horse_no, 'center', 'font-mono')}
+                                {renderTextCell('trailer_no', nom.trailer_no, 'center', 'font-mono')}
+                                {renderTextCell('nrc_no', nom.nrc_no, 'center', 'font-mono')}
+                                {renderTextCell('contact', nom.contact, 'center', 'font-mono')}
+                                {renderTextCell('cargo', nom.cargo, 'left', 'text-gray-700 font-medium')}
+                                {renderTextCell('tonnage', nom.tonnage)}
+                                {renderTextCell('customer', nom.customer)}
+                                {renderSelectCell('loading_point', nom.loading_point, loadingPointOptions, 'center', 'text-teal-700')}
+                                {renderSelectCell('destination', nom.destination, destinationOptions, 'left', 'text-blue-900')}
+                                {renderSelectCell('district', nom.district, districtOptions)}
+                                {renderSelectCell('location', nom.location, locationOptions)}
+                                {renderTextCell('mileage', nom.mileage, 'center', 'font-mono')}
+                                {renderTextCell('so_date', nom.so_date)}
+                                {renderTextCell('sales_order_1', nom.sales_order_1)}
+                                {renderTextCell('fuel_ltrs_1', nom.fuel_ltrs_1, 'center', 'font-mono')}
+                                {renderTextCell('cash_1', nom.cash_1, 'center', 'font-mono')}
+                                {renderTextCell('sales_order_2', nom.sales_order_2)}
+                                {renderTextCell('fuel_ltrs_2', nom.fuel_ltrs_2, 'center', 'font-mono')}
+                                {renderTextCell('cash_2', nom.cash_2, 'center', 'font-mono')}
+                                <td className="border border-gray-300 p-1 text-center bg-gray-50/50">
+                                  <div className="flex items-center justify-center gap-1.5">
+                                    <button
+                                      onClick={() => {
+                                        if (window.confirm(`Approve dispatch for truck H${nom.vehicle_id.replace('H','')}? This will update unit details status to 'Loading'.`)) {
+                                          approveNominationMutation.mutate(nom);
+                                        }
+                                      }}
+                                      disabled={approveNominationMutation.isPending}
+                                      className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded flex items-center gap-0.5 transition cursor-pointer text-[9px]"
+                                      title="Approve & Dispatch"
+                                    >
+                                      <Check size={10} /> DISPATCH
+                                    </button>
+                                    <button
+                                      onClick={() => {
+                                        if (window.confirm(`Delete nomination for H${nom.vehicle_id.replace('H','')}?`)) {
+                                          deleteNominationMutation.mutate(nom.id);
+                                        }
+                                      }}
+                                      disabled={deleteNominationMutation.isPending}
+                                      className="p-1 text-red-600 hover:bg-red-50 rounded transition cursor-pointer hover:text-red-800"
+                                      title="Reject Nomination"
+                                    >
+                                      <Trash2 size={12} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </React.Fragment>
+                      );
+                    });
+
+                    // Add empty filler rows so grid always shows at least MIN_VISIBLE_ROWS
+                    for (let i = 0; i < emptyRows; i++) {
+                      rows.push(renderEmptyRow(i, globalRowIdx++));
+                    }
+                  }
+
+                  return rows;
                 })()}
               </tbody>
             </table>
+          </div>
+
+          {/* Status bar */}
+          <div className="px-4 py-1 bg-[#f3f3f3] border-t border-gray-300 flex items-center justify-between select-none text-[10px] font-mono text-gray-500 shrink-0">
+            <span>Rows: {totalCount} active {emptyRows > 0 ? `+ ${emptyRows} empty` : ''}</span>
+            <span>STATUS: PENDING | TOTAL COLUMNS: 24 | GRID: {MIN_VISIBLE_ROWS}+ VISIBLE</span>
           </div>
         </div>
       </div>
